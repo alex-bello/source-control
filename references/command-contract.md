@@ -73,6 +73,7 @@ Global options must precede the resource:
 | `pr create` | `--base BRANCH`, `--head BRANCH`, `--title TEXT`, `--body-file PATH` | `--draft`, repeated `--label NAME` |
 | `pr comment` | `NUMBER`, `--body-file PATH` | none |
 | `pr ready` | `NUMBER` | none |
+| `pr close` | `NUMBER`, `--yes`, environment `SC_ALLOW_DESTRUCTIVE=1` | none |
 | `pr checkout` | `NUMBER` | none |
 
 Forgejo `label create` defaults an omitted color to `808080`. A supplied color
@@ -99,6 +100,10 @@ duplicate names and fail before writing when a name maps to multiple labels.
 Create, edit, close, comment, and draft-promotion commands are externally visible writes. Checkout
 changes the local worktree. Use them only when the user's request authorizes the
 effect.
+
+`pr close` is destructive and human-only. It exits 4 without calling any native
+tool unless both `SC_ALLOW_DESTRUCTIVE=1` is set and `--yes` is passed; the
+message names each missing opt-in. Agents must not run it.
 
 ### Forgejo pull-request comments
 
@@ -224,7 +229,8 @@ is reported as not found after the supported listing pages are exhausted.
 
 `pr diff` is JSON with a `diff` string. `auth status` contains
 `authenticated`. Edit and comment operations contain `success` and, when the
-native CLI returns one, `url`. Issue close contains `number` and `success`.
+native CLI returns one, `url`. Issue and pull-request close contain `number`
+and `success`.
 
 Forgejo `issue.create` guarantees `number`, `success: true`, and the canonical
 Forgejo `url`. Tea does not expose structured output for issue creation, so the

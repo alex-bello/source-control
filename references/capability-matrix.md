@@ -18,9 +18,15 @@ checked 2026-09-28) and `gh` 2.96. Minimum supported versions are `tea` 0.15.0 a
 | Pull-request checks | from pull `ci` data | `pr checks` |
 | Pull-request create/comment | yes | yes |
 | Pull-request draft promotion (`pr ready`) | yes | yes |
+| Pull-request close (human-only; gated, see below) | yes | yes |
 | Pull-request checkout | yes | yes |
-| Pull-request merge/close; issue delete; release | intentionally unsupported | intentionally unsupported |
+| Pull-request merge; issue delete; release | intentionally unsupported | intentionally unsupported |
 | Review-thread mutation | intentionally unsupported | intentionally unsupported |
+
+`pr close` refuses to run, with exit code 4 and before any native tool is
+called, unless `SC_ALLOW_DESTRUCTIVE=1` is set and the invocation passes
+`--yes`. `sc capabilities` reports `pr.close` as `true` only when the
+environment variable is set. Agents must not use it.
 
 `pr checks` cannot provide perfectly identical detail: GitHub exposes individual
 check runs, while Forgejo's CLI exposes the pull request's CI data. Consumers

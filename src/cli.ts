@@ -32,6 +32,8 @@ const MIN_TEA_VERSION = "0.15.0";
 // (label list, issue/pr list and view, repo view) predates both.
 const MIN_GH_VERSION = "2.57.0";
 const SKIP_VERSION_CHECK_ENV = "SC_SKIP_VERSION_CHECK";
+const ALLOW_DESTRUCTIVE_ENV = "SC_ALLOW_DESTRUCTIVE";
+const DESTRUCTIVE_OPERATIONS = new Set(["pr.close"]);
 const VERSION = "0.14.1";
 const sensitiveValues = new Set<string>();
 // Environment values shorter than this are never redacted: flag-like values such
@@ -1005,9 +1007,11 @@ function github(operation: string, args: string[], options: GlobalOptions): void
     emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
     return;
   }
-  if (operation === "issue.close") {
-    const number = requireValue(args[0], "issue number");
-    const result = run("gh", ["issue", "close", number, ...scoped]);
+  if (operation === "issue.close" || operation === "pr.close") {
+    const resource = operation.split(".")[0];
+    const parsed = parseOptions(args, resource === "pr" ? { yes: "boolean" } : {});
+    const number = requireValue(parsed._[0], resource === "pr" ? "pull request number" : "issue number");
+    const result = run("gh", [resource, "close", number, ...scoped]);
     emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
     return;
   }
@@ -1278,9 +1282,11 @@ function forgejo(operation: string, args: string[], options: GlobalOptions): voi
     emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
     return;
   }
-  if (operation === "issue.close") {
-    const number = requireValue(args[0], "issue number");
-    const result = run("tea", ["issues", "close", number, ...scoped]);
+  if (operation === "issue.close" || operation === "pr.close") {
+    const isPull = operation === "pr.close";
+    const parsed = parseOptions(args, isPull ? { yes: "boolean" } : {});
+    const number = requireValue(parsed._[0], isPull ? "pull request number" : "issue number");
+    const result = run("tea", [isPull ? "pulls" : "issues", "close", number, ...scoped]);
     emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
     return;
   }
@@ -1361,7 +1367,7 @@ Global options:
 Resources:
   provider | capabilities | auth status | repo view | label list|create|delete
   issue list|view|comments|create|edit|remove-label|close|comment
-  pr list|view|comments|edit|diff|checks|create|comment|ready|checkout
+  pr list|view|comments|edit|diff|checks|create|comment|ready|close|checkout
 
 Options:
   -h, --help                      Show this help
@@ -1370,6 +1376,7 @@ Options:
 Successful commands write one normalized JSON object to stdout. Diagnostics go to stderr.
 
 Environment:
+  SC_ALLOW_DESTRUCTIVE=1          Opt in to pr close (each call also needs --yes)
   SC_SKIP_VERSION_CHECK=1         Skip the minimum tea (${MIN_TEA_VERSION}) and gh (${MIN_GH_VERSION}) version check
 `;
 
@@ -1386,6 +1393,13 @@ if (commandLine.some((value) => value === "--version" || value === "-v")) {
 const { options, rest } = parseGlobal(commandLine);
 const resource = rest[0];
 if (!resource) fail(EXIT.usage, "a command is required");
+const requested = `${resource}.${rest[1] ?? ""}`;
+if (DESTRUCTIVE_OPERATIONS.has(requested)) {
+  const missing: string[] = [];
+  if (process.env[ALLOW_DESTRUCTIVE_ENV] !== "1") missing.push(`${ALLOW_DESTRUCTIVE_ENV}=1`);
+  if (!rest.slice(2).includes("--yes")) missing.push("--yes");
+  if (missing.length > 0) fail(EXIT.unsupported, `${requested} is destructive and requires ${missing.join(" and ")}`);
+}
 const provider = detectProvider(options);
 const repo = repository(options);
 
@@ -1421,6 +1435,7 @@ if (resource === "capabilities") {
       "pr.create": true,
       "pr.comment": true,
       "pr.ready": true,
+      "pr.close": process.env[ALLOW_DESTRUCTIVE_ENV] === "1",
       "pr.checkout": true,
       "pr.merge": false,
       "review.resolve": false,

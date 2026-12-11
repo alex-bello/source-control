@@ -13,6 +13,8 @@ for agent behavior.
 - Work-item branches follow `sdlc/{issue-number}-{short-slug}`.
 - Pull requests are created only after confirmation (`pull_request.creation:
   ask`). The provider integration cannot merge; merging is always a human step.
+- Agents must not close pull requests. `sc pr close` is gated behind
+  `SC_ALLOW_DESTRUCTIVE=1` and `--yes` for human use only.
 
 ## Labels
 

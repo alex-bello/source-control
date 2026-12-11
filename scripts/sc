@@ -23,6 +23,8 @@ var MAX_LABEL_PAGES = 100;
 var MIN_TEA_VERSION = "0.15.0";
 var MIN_GH_VERSION = "2.57.0";
 var SKIP_VERSION_CHECK_ENV = "SC_SKIP_VERSION_CHECK";
+var ALLOW_DESTRUCTIVE_ENV = "SC_ALLOW_DESTRUCTIVE";
+var DESTRUCTIVE_OPERATIONS = new Set(["pr.close"]);
 var VERSION = "0.14.1";
 var sensitiveValues = new Set;
 var MIN_SENSITIVE_VALUE_LENGTH = 8;
@@ -964,9 +966,11 @@ function github(operation, args, options) {
     emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
     return;
   }
-  if (operation === "issue.close") {
-    const number = requireValue(args[0], "issue number");
-    const result = run("gh", ["issue", "close", number, ...scoped]);
+  if (operation === "issue.close" || operation === "pr.close") {
+    const resource = operation.split(".")[0];
+    const parsed = parseOptions(args, resource === "pr" ? { yes: "boolean" } : {});
+    const number = requireValue(parsed._[0], resource === "pr" ? "pull request number" : "issue number");
+    const result = run("gh", [resource, "close", number, ...scoped]);
     emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
     return;
   }
@@ -1282,9 +1286,11 @@ function forgejo(operation, args, options) {
     emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
     return;
   }
-  if (operation === "issue.close") {
-    const number = requireValue(args[0], "issue number");
-    const result = run("tea", ["issues", "close", number, ...scoped]);
+  if (operation === "issue.close" || operation === "pr.close") {
+    const isPull = operation === "pr.close";
+    const parsed = parseOptions(args, isPull ? { yes: "boolean" } : {});
+    const number = requireValue(parsed._[0], isPull ? "pull request number" : "issue number");
+    const result = run("tea", [isPull ? "pulls" : "issues", "close", number, ...scoped]);
     emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
     return;
   }
@@ -1379,7 +1385,7 @@ Global options:
 Resources:
   provider | capabilities | auth status | repo view | label list|create|delete
   issue list|view|comments|create|edit|remove-label|close|comment
-  pr list|view|comments|edit|diff|checks|create|comment|ready|checkout
+  pr list|view|comments|edit|diff|checks|create|comment|ready|close|checkout
 
 Options:
   -h, --help                      Show this help
@@ -1388,6 +1394,7 @@ Options:
 Successful commands write one normalized JSON object to stdout. Diagnostics go to stderr.
 
 Environment:
+  SC_ALLOW_DESTRUCTIVE=1          Opt in to pr close (each call also needs --yes)
   SC_SKIP_VERSION_CHECK=1         Skip the minimum tea (${MIN_TEA_VERSION}) and gh (${MIN_GH_VERSION}) version check
 `;
 var commandLine = process.argv.slice(2);
@@ -1404,6 +1411,16 @@ var { options, rest } = parseGlobal(commandLine);
 var resource = rest[0];
 if (!resource)
   fail(EXIT.usage, "a command is required");
+var requested = `${resource}.${rest[1] ?? ""}`;
+if (DESTRUCTIVE_OPERATIONS.has(requested)) {
+  const missing = [];
+  if (process.env[ALLOW_DESTRUCTIVE_ENV] !== "1")
+    missing.push(`${ALLOW_DESTRUCTIVE_ENV}=1`);
+  if (!rest.slice(2).includes("--yes"))
+    missing.push("--yes");
+  if (missing.length > 0)
+    fail(EXIT.unsupported, `${requested} is destructive and requires ${missing.join(" and ")}`);
+}
 var provider = detectProvider(options);
 var repo = repository(options);
 if (resource === "provider") {
@@ -1438,6 +1455,7 @@ if (resource === "capabilities") {
       "pr.create": true,
       "pr.comment": true,
       "pr.ready": true,
+      "pr.close": process.env[ALLOW_DESTRUCTIVE_ENV] === "1",
       "pr.checkout": true,
       "pr.merge": false,
       "review.resolve": false,

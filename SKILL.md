@@ -1,7 +1,7 @@
 ---
 name: source-control
 version: 1.1.2
-description: Use Git for local source-control operations and one deterministic command interface for Forgejo and GitHub repository, issue, and pull-request operations. Use when an agent needs to inspect repository state, manage branches, list or view issues and pull requests, read comments or diffs, check CI, create, edit, or close an issue or pull request, comment, or check out a pull request.
+description: Use Git for local source-control operations and one deterministic command interface for Forgejo and GitHub repository, issue, and pull-request operations. Use when an agent needs to inspect repository state, manage branches, list or view issues and pull requests, read comments or diffs, check CI, create, edit, or close an issue, create or edit a pull request, comment, or check out a pull request.
 ---
 
 # Source control
@@ -91,8 +91,10 @@ promotion and require `draft: false` before reporting approval.
 - Pass `--provider forgejo|github` when automatic detection is ambiguous.
 - Treat `issue create`, `issue close`, `issue comment`, `pr create`, and `pr comment` as
   externally visible writes.
-- Do not merge pull requests, delete, release, approve, reject, or resolve
-  review threads with this skill. Those operations are outside the v1 contract.
+- Do not merge or close pull requests, delete, release, approve, reject, or resolve
+  review threads with this skill. `pr close` exists only as a human-run command
+  behind `SC_ALLOW_DESTRUCTIVE=1` and `--yes`; agents must not run it or set
+  that variable. When a pull request should be closed, give the user the command.
 
 ## Verification
 

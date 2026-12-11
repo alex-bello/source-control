@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1594,6 +1595,75 @@ else exit 99; fi`,
     provider: "forgejo", operation: "issue.close", repository: "owner/project", number: 9,
     success: true, url: null,
   });
+});
+
+test("closes a GitHub pull request", async (t) => {
+  const directory = await fixture(t, {
+    git: 'printf "%s\\n" "git@github.com:owner/project.git"',
+    gh: 'test "$#:$1 $2 $3" = "3:pr close 42"',
+  });
+  const result = invoke(directory, ["pr", "close", "42", "--yes"], { SC_ALLOW_DESTRUCTIVE: "1" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    provider: "github", operation: "pr.close", repository: "owner/project", number: 42,
+    success: true, url: null,
+  });
+});
+
+test("closes a Forgejo pull request", async (t) => {
+  const directory = await fixture(t, {
+    git: 'printf "%s\\n" "ssh://git@forge.example/owner/project.git"',
+    tea: `
+if [ "$1" = "logins" ]; then printf '%s\\n' '[{"url":"https://forge.example"}]';
+elif [ "$#:$1 $2 $3" = "3:pulls close 9" ]; then exit 0;
+else exit 99; fi`,
+  });
+  const result = invoke(directory, ["pr", "close", "--yes", "9"], { SC_ALLOW_DESTRUCTIVE: "1" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    provider: "forgejo", operation: "pr.close", repository: "owner/project", number: 9,
+    success: true, url: null,
+  });
+});
+
+test("reports native failure when closing a pull request", async (t) => {
+  for (const [name, remote, tool, script] of [
+    ["github", "git@github.com:owner/project.git", "gh", 'printf "%s\\n" "could not close" >&2; exit 1'],
+    ["forgejo", "ssh://git@forge.example/owner/project.git", "tea", `
+if [ "$1" = "logins" ]; then printf '%s\\n' '[{"url":"https://forge.example"}]';
+else printf '%s\\n' 'could not close' >&2; exit 1; fi`],
+  ]) {
+    const directory = await fixture(t, { git: `printf "%s\\n" "${remote}"`, [tool]: script });
+    const result = invoke(directory, ["pr", "close", "5", "--yes"], { SC_ALLOW_DESTRUCTIVE: "1" });
+    assert.equal(result.status, 7, `${name}: ${result.stderr}`);
+    assert.equal(result.stdout, "", name);
+  }
+});
+
+test("refuses pr close without both destructive opt-ins and calls no native tool", async (t) => {
+  const marker = 'touch "$(dirname "$0")/called"; exit 99';
+  const cases = [
+    [{ SC_ALLOW_DESTRUCTIVE: "" }, ["pr", "close", "5", "--yes"], /requires SC_ALLOW_DESTRUCTIVE=1$/m],
+    [{ SC_ALLOW_DESTRUCTIVE: "1" }, ["pr", "close", "5"], /requires --yes$/m],
+    [{ SC_ALLOW_DESTRUCTIVE: "true" }, ["pr", "close", "5"], /requires SC_ALLOW_DESTRUCTIVE=1 and --yes$/m],
+  ];
+  for (const [environment, args, message] of cases) {
+    const directory = await fixture(t, { git: marker, gh: marker, tea: marker });
+    const result = invoke(directory, args, environment);
+    assert.equal(result.status, 4, result.stderr);
+    assert.match(result.stderr, message);
+    assert.equal(result.stdout, "");
+    assert.equal(existsSync(path.join(directory, "called")), false, "a native tool was called");
+  }
+});
+
+test("reports pr close in capabilities only when destructive operations are allowed", async (t) => {
+  const directory = await fixture(t, { git: 'printf "%s\\n" "git@github.com:owner/project.git"' });
+  for (const [value, expected] of [["", false], ["1", true]]) {
+    const result = invoke(directory, ["capabilities"], { SC_ALLOW_DESTRUCTIVE: value });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).capabilities["pr.close"], expected);
+  }
 });
 
 // --- Native tool minimum-version checks ---
