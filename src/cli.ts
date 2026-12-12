@@ -34,9 +34,15 @@ const MIN_GH_VERSION = "2.57.0";
 const SKIP_VERSION_CHECK_ENV = "SC_SKIP_VERSION_CHECK";
 const VERSION = "0.14.1";
 const sensitiveValues = new Set<string>();
-// Environment values shorter than this are never redacted: flag-like values such
-// as `1` would otherwise corrupt version numbers, issue numbers, and IDs.
+// Registered values are replaced verbatim wherever they appear in output, so a
+// short value such as `1` (CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH=1) would
+// corrupt every digit, date, SHA, and version string. Real credentials are far
+// longer than this floor; values below it are never registered.
 const MIN_SENSITIVE_VALUE_LENGTH = 8;
+// Flag-like values are never credentials, whatever the variable is called.
+const NON_SECRET_VALUES = new Set(["0", "1", "true", "false", "yes", "no", "on", "off"]);
+// The marker written in place of each scrubbed value.
+const REDACTION_MARKER = "[redacted]";
 // Words containing one of these fragments are sensitive wherever the fragment
 // sits, so plural and fused spellings (`TOKENS`, `GITHUBTOKEN`, `PASSWORDS`,
 // `PRIVATEKEY`, `AUTHTOKEN`) are covered as they were by the former substring match.
@@ -58,11 +64,25 @@ function isSensitiveName(name: string): boolean {
     || (word === "private" && /^keys?$/.test(words[index + 1] ?? "")));
 }
 
+// Filesystem and socket paths (for example SSH_AUTH_SOCK) locate secrets but
+// are not secrets themselves, and they appear legitimately in output.
+function isFilesystemPath(value: string): boolean {
+  return /^(?:~?\/|\.\.?\/|[A-Za-z]:[\\/])\S*$/.test(value);
+}
+
+// Environment values and body-file contents are registered only when, after
+// trimming, they are long enough, not flag-like, and not a path.
+function rememberSensitiveValue(value: string): void {
+  const candidate = value.trim();
+  if (candidate.length < MIN_SENSITIVE_VALUE_LENGTH) return;
+  if (NON_SECRET_VALUES.has(candidate.toLowerCase())) return;
+  if (isFilesystemPath(candidate)) return;
+  sensitiveValues.add(candidate);
+}
+
 function rememberSensitiveValues() {
   for (const [name, value] of Object.entries(process.env)) {
-    if (typeof value === "string" && value.length >= MIN_SENSITIVE_VALUE_LENGTH && isSensitiveName(name)) {
-      sensitiveValues.add(value);
-    }
+    if (typeof value === "string" && isSensitiveName(name)) rememberSensitiveValue(value);
   }
 }
 
@@ -636,7 +656,21 @@ function requireFile(path: string, flag: string): string {
   if (!path) fail(EXIT.usage, `${flag} is required`);
   if (!existsSync(path)) fail(EXIT.missing, `file not found: ${path}`);
   const contents = readFileSync(path, "utf8");
-  if (contents.length > 0) sensitiveValues.add(contents);
+  rememberSensitiveValue(contents);
+  return contents;
+}
+
+// Edit and comment bodies are typically produced by reading an item through sc
+// and modifying it. If that read was scrubbed, writing it back would store the
+// marker on the server in place of the original text, so refuse it unless the
+// caller confirms the marker is intended.
+function requireWritableBody(path: string, flag: string, allowRedacted: boolean): string {
+  const contents = requireFile(path, flag);
+  if (!allowRedacted && contents.includes(REDACTION_MARKER)) {
+    fail(EXIT.usage, `${flag} ${path} contains the literal ${REDACTION_MARKER} marker that sc writes in place of scrubbed values; `
+      + "writing it back would replace the original text on the server. Restore the original text, "
+      + "or pass --allow-redacted if the marker is meant to be part of the body");
+  }
   return contents;
 }
 
@@ -975,11 +1009,11 @@ function github(operation: string, args: string[], options: GlobalOptions): void
     return;
   }
   if (operation === "issue.edit") {
-    const parsed = parseOptions(args, { "body-file": "value", "add-label": "many", "remove-label": "many" });
+    const parsed = parseOptions(args, { "body-file": "value", "add-label": "many", "remove-label": "many", "allow-redacted": "boolean" });
     const number = requireValue(parsed._[0], "issue number");
     const native = ["issue", "edit", number, ...scoped];
     if (parsed["body-file"]) {
-      requireFile(parsed["body-file"], "--body-file");
+      requireWritableBody(parsed["body-file"], "--body-file", parsed["allow-redacted"] === true);
       native.push("--body-file", parsed["body-file"]);
     }
     for (const label of parsed["add-label"]) native.push("--add-label", label);
@@ -1030,9 +1064,9 @@ function github(operation: string, args: string[], options: GlobalOptions): void
     return;
   }
   if (operation === "pr.edit") {
-    const parsed = parseOptions(args, { "body-file": "value" });
+    const parsed = parseOptions(args, { "body-file": "value", "allow-redacted": "boolean" });
     const number = requireValue(parsed._[0], "pull request number");
-    requireFile(parsed["body-file"], "--body-file");
+    requireWritableBody(parsed["body-file"], "--body-file", parsed["allow-redacted"] === true);
     const result = run("gh", ["pr", "edit", number, "--body-file", parsed["body-file"], ...scoped]);
     emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
@@ -1044,9 +1078,9 @@ function github(operation: string, args: string[], options: GlobalOptions): void
     return;
   }
   if (operation === "issue.comment" || operation === "pr.comment") {
-    const parsed = parseOptions(args, { "body-file": "value" });
+    const parsed = parseOptions(args, { "body-file": "value", "allow-redacted": "boolean" });
     const number = requireValue(parsed._[0], `${operation.split(".")[0]} number`);
-    requireFile(parsed["body-file"], "--body-file");
+    requireWritableBody(parsed["body-file"], "--body-file", parsed["allow-redacted"] === true);
     const resource = operation.split(".")[0];
     const result = run("gh", [resource, "comment", number, "--body-file", parsed["body-file"], ...scoped]);
     emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
@@ -1250,11 +1284,11 @@ function forgejo(operation: string, args: string[], options: GlobalOptions): voi
     return;
   }
   if (operation === "issue.edit") {
-    const parsed = parseOptions(args, { "body-file": "value", "add-label": "many", "remove-label": "many" });
+    const parsed = parseOptions(args, { "body-file": "value", "add-label": "many", "remove-label": "many", "allow-redacted": "boolean" });
     const number = requireValue(parsed._[0], "issue number");
     const native = ["issues", "edit", number, ...scoped];
     if (parsed["body-file"]) {
-      const body = requireFile(parsed["body-file"], "--body-file");
+      const body = requireWritableBody(parsed["body-file"], "--body-file", parsed["allow-redacted"] === true);
       native.push("--description", body);
     }
     if (parsed["add-label"].length) native.push("--add-labels", parsed["add-label"].join(","));
@@ -1305,9 +1339,9 @@ function forgejo(operation: string, args: string[], options: GlobalOptions): voi
     return;
   }
   if (operation === "pr.edit") {
-    const parsed = parseOptions(args, { "body-file": "value" });
+    const parsed = parseOptions(args, { "body-file": "value", "allow-redacted": "boolean" });
     const number = requireValue(parsed._[0], "pull request number");
-    const body = requireFile(parsed["body-file"], "--body-file");
+    const body = requireWritableBody(parsed["body-file"], "--body-file", parsed["allow-redacted"] === true);
     const result = run("tea", ["pulls", "edit", number, "--description", body, ...scoped]);
     emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
@@ -1319,9 +1353,9 @@ function forgejo(operation: string, args: string[], options: GlobalOptions): voi
     return;
   }
   if (operation === "issue.comment" || operation === "pr.comment") {
-    const parsed = parseOptions(args, { "body-file": "value" });
+    const parsed = parseOptions(args, { "body-file": "value", "allow-redacted": "boolean" });
     const number = requireValue(parsed._[0], `${operation.split(".")[0]} number`);
-    const body = requireFile(parsed["body-file"], "--body-file");
+    const body = requireWritableBody(parsed["body-file"], "--body-file", parsed["allow-redacted"] === true);
     const result = run("tea", ["comments", "add", number, body, ...scoped]);
     emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;

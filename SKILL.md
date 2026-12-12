@@ -87,6 +87,17 @@ promotion and require `draft: false` before reporting approval.
   unsupported operation. Explain the missing capability instead.
 - Prefer `--body-file` over inline bodies. The wrapper intentionally rejects
   interactive input.
+- Output is scrubbed: values of environment variables with sensitive names
+  (`*TOKEN*`, `*SECRET*`, `*PASSWORD*`, `*CREDENTIAL*`, `*PRIVATE_KEY*`, and
+  whole-word `AUTH`), and `--body-file` contents, become `[redacted]`. Only
+  values of at least 8 characters are scrubbed. Flag-like values (`0`, `1`,
+  `true`, `false`, `yes`, `no`, `on`, `off`) and filesystem or socket paths
+  never are. URL credentials, secret query parameters, GitHub tokens, and
+  `Bearer` values are always scrubbed. See
+  `references/command-contract.md#redaction`.
+- Never write `[redacted]` back. `issue edit`, `pr edit`, `issue comment`, and
+  `pr comment` exit `2` on a body file containing it. Restore the original
+  text first, and pass `--allow-redacted` only when the marker is intended.
 - Pass `--repo OWNER/NAME` when the target is not the current repository.
 - Pass `--provider forgejo|github` when automatic detection is ambiguous.
 - Treat `issue create`, `issue close`, `issue comment`, `pr create`, and `pr comment` as

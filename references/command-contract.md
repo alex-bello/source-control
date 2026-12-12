@@ -60,18 +60,18 @@ Global options must precede the resource:
 | `issue view` | `NUMBER` | none |
 | `issue comments` | `NUMBER` | none |
 | `issue create` | `--title TEXT`, `--body-file PATH` | repeated `--label NAME` |
-| `issue edit` | `NUMBER` | `--body-file PATH`, repeated `--add-label NAME`, repeated `--remove-label NAME` |
+| `issue edit` | `NUMBER` | `--body-file PATH`, `--allow-redacted`, repeated `--add-label NAME`, repeated `--remove-label NAME` |
 | `issue remove-label` | `NUMBER`, `--id LABEL_ID` | none |
 | `issue close` | `NUMBER` | none |
-| `issue comment` | `NUMBER`, `--body-file PATH` | none |
+| `issue comment` | `NUMBER`, `--body-file PATH` | `--allow-redacted` |
 | `pr list` | none | `--state open\|closed\|all` |
 | `pr view` | `NUMBER` | none |
 | `pr comments` | `NUMBER` | none |
-| `pr edit` | `NUMBER`, `--body-file PATH` | none |
+| `pr edit` | `NUMBER`, `--body-file PATH` | `--allow-redacted` |
 | `pr diff` | `NUMBER` | none |
 | `pr checks` | `NUMBER` | none |
 | `pr create` | `--base BRANCH`, `--head BRANCH`, `--title TEXT`, `--body-file PATH` | `--draft`, repeated `--label NAME` |
-| `pr comment` | `NUMBER`, `--body-file PATH` | none |
+| `pr comment` | `NUMBER`, `--body-file PATH` | `--allow-redacted` |
 | `pr ready` | `NUMBER` | none |
 | `pr checkout` | `NUMBER` | none |
 
@@ -258,7 +258,7 @@ diagnostic.
 | Code | Meaning | Recovery |
 | --- | --- | --- |
 | `0` | Success | none |
-| `2` | Invalid command or arguments | correct the invocation |
+| `2` | Invalid command or arguments, including an edit or comment `--body-file` that contains `[redacted]` | correct the invocation; for a scrubbed body, restore the original text or pass `--allow-redacted` |
 | `3` | Provider could not be detected | pass `--provider` |
 | `4` | Unsupported operation or capability | report the limitation |
 | `5` | Required executable or file is missing | install/configure it or correct the path |
@@ -269,3 +269,53 @@ diagnostic.
 
 Diagnostics go to stderr. Credentials and authenticated remote URLs must never
 be included in stdout.
+
+## Redaction
+
+`sc` replaces each of the following with `[redacted]` in stdout and stderr:
+
+- **Environment values.** The value of an environment variable with a
+  sensitive name (see below).
+- **Body-file contents.** The contents of any file passed with `--body-file`.
+- **Credential patterns.** User information in URLs (`https://user:pass@`),
+  `access_token`, `auth`, `key`, `password`, `secret`, and `token` query
+  parameters, GitHub token prefixes (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
+  `github_pat_`), and `Bearer` values. These match by pattern, so they are
+  redacted whatever their length.
+
+A variable name is split into words on `_` and other non-alphanumeric
+characters and compared case-insensitively. It is sensitive when a word:
+
+- contains `token`, `secret`, `password`, `credential`, or `privatekey`
+  (`API_TOKENS`, `GITHUBTOKEN`, `PASSWORDS`, `PRIVATEKEY`);
+- is `private` followed by the word `key` or `keys` (`MY_PRIVATE_KEY`); or
+- is `auth` on its own, ends a fused word in `auth` other than `oauth`
+  (`BASICAUTH`), or is `auth` with one of the suffixes `s`, `orization`,
+  `orisation`, `entication`, `key`, `header`, or `cookie`
+  (`AUTHORIZATION`, `AUTHKEY`).
+
+`USE_LOCAL_OAUTH`, `MYOAUTH`, and `GIT_AUTHOR_NAME` are not sensitive.
+
+An environment value or body-file content is registered only if, after
+surrounding whitespace is trimmed:
+
+- it is at least 8 characters long (`MIN_SENSITIVE_VALUE_LENGTH`);
+- it is not a flag-like value: `0`, `1`, `true`, `false`, `yes`, `no`, `on`,
+  or `off` (case-insensitive); and
+- it is not a filesystem or socket path without whitespace: it does not start
+  with `/`, `~/`, `./`, `../`, or a drive letter such as `C:\`.
+
+A registered value is replaced verbatim wherever it occurs. Without these
+rules, a flag such as `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH=1` would replace
+every `1` in every result, and a socket path such as `SSH_AUTH_SOCK` would be
+hidden wherever it appeared.
+
+### Write-back guard
+
+`issue edit`, `pr edit`, `issue comment`, and `pr comment` refuse a
+`--body-file` that contains the literal text `[redacted]`. They exit with
+code `2` before calling `tea` or `gh`, so text scrubbed during a
+read-modify-write cycle is never stored on the server in place of the
+original. Restore the original text, or pass `--allow-redacted` when the marker
+is meant to be part of the body (for example, a quoted excerpt of scrubbed
+output). `issue create` and `pr create` do not apply this guard.

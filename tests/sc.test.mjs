@@ -104,6 +104,119 @@ test("preserves ordinary environment values in normalized repository output", as
   assert.equal(output.item.url, "https://github.com/operator/agents");
 });
 
+// Bodies containing digits, dates, SHAs, and versions that a one-character
+// "secret" such as CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH=1 used to corrupt.
+const digitHeavyBody = "schema: 1\\ncommit: 1a2b3c4d5e6f7081\\nupdated: 2026-11-01\\nenabled: true\\nsocket: /tmp/sc-test-agent.sock";
+
+test("does not redact short, flag-like, or path values of sensitive-named variables", async (t) => {
+  const directory = await fixture(t, {
+    gh: `printf '%s\\n' '{"number":11,"title":"Release 1.1","url":"https://github.com/owner/project/issues/11","body":"${digitHeavyBody}"}'`,
+  });
+  const result = invoke(directory, ["--provider", "github", "issue", "view", "11"], {
+    CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH: "1",
+    SC_TEST_AUTH_ENABLED: "true",
+    SC_TEST_TOKEN_FLAG: "YES",
+    SC_TEST_SECRET_SHORT: "1a2b3c4",
+    SC_TEST_PASSWORD_PADDED: "  2026  \n",
+    SSH_AUTH_SOCK: "/tmp/sc-test-agent.sock",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /\[redacted\]/);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.item.number, 11);
+  assert.equal(output.item.title, "Release 1.1");
+  assert.equal(output.item.url, "https://github.com/owner/project/issues/11");
+  assert.equal(output.item.body, "schema: 1\ncommit: 1a2b3c4d5e6f7081\nupdated: 2026-11-01\nenabled: true\nsocket: /tmp/sc-test-agent.sock");
+});
+
+test("reports the tea version unchanged when a flag-valued auth variable is set", async (t) => {
+  const directory = await fixture(t, { tea: "exit 99" });
+  const result = invoke(directory, ["--provider", "forgejo", "--repo", "owner/project", "provider"], {
+    CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH: "1",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).tool, { tool: "tea", version: "0.15.1", minimum: "0.15.0", supported: true });
+});
+
+test("still redacts long values of sensitive-named variables, trimming surrounding whitespace", async (t) => {
+  const token = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0";
+  assert.equal(token.length, 40);
+  const directory = await fixture(t, {
+    gh: `printf '%s\\n' '{"number":12,"title":"Leak","url":"https://github.com/owner/project/issues/12","body":"value=${token} schema: 1"}'`,
+  });
+  for (const value of [token, `${token}\n`]) {
+    const result = invoke(directory, ["--provider", "github", "issue", "view", "12"], {
+      MY_API_TOKEN: value,
+      CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH: "1",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, new RegExp(token));
+    assert.equal(JSON.parse(result.stdout).item.body, "value=[redacted] schema: 1");
+  }
+});
+
+test("applies the same minimum length to body-file contents", async (t) => {
+  const directory = await fixture(t, {
+    git: 'printf "%s\\n" "git@github.com:owner/project.git"',
+    gh: `printf '%s\\n' "failure at line 1: $(tr -d '\\n' < "$6")" >&2; exit 1`,
+  });
+  const shortBody = path.join(directory, "short.md");
+  await writeFile(shortBody, "1\n");
+  const short = invoke(directory, ["issue", "create", "--title", "Test", "--body-file", shortBody]);
+  assert.equal(short.status, 7);
+  assert.match(short.stderr, /failure at line 1: 1\n/);
+  assert.doesNotMatch(short.stderr, /\[redacted\]/);
+
+  const longBody = path.join(directory, "long.md");
+  await writeFile(longBody, "private-body-contents\n");
+  const long = invoke(directory, ["issue", "create", "--title", "Test", "--body-file", longBody]);
+  assert.equal(long.status, 7);
+  assert.match(long.stderr, /failure at line 1: \[redacted\]\n/);
+  assert.doesNotMatch(long.stderr, /private-body-contents/);
+});
+
+test("refuses to write back an edit or comment body containing the redaction marker", async (t) => {
+  const callsFile = path.join(tmpdir(), `source-control-redacted-writeback-${process.pid}`);
+  t.after(() => rm(callsFile, { force: true }));
+  const remotes = {
+    github: 'printf "%s\\n" "git@github.com:owner/project.git"',
+    forgejo: 'printf "%s\\n" "ssh://git@forge.example/owner/project.git"',
+  };
+  for (const provider of ["github", "forgejo"]) {
+    const directory = await fixture(t, {
+      git: remotes[provider],
+      gh: `touch "${callsFile}"; exit 99`,
+      tea: `if [ "$1" = "logins" ]; then printf '%s\\n' '[{"url":"https://forge.example"}]'; exit 0; fi; touch "${callsFile}"; exit 99`,
+    });
+    const bodyFile = path.join(directory, "body.md");
+    await writeFile(bodyFile, "schema: [redacted]\ncommit: [redacted]a2b3c\n");
+    for (const command of [["issue", "edit"], ["pr", "edit"], ["issue", "comment"], ["pr", "comment"]]) {
+      const name = `${provider} ${command.join(" ")}`;
+      const result = invoke(directory, [...command, "7", "--body-file", bodyFile]);
+      assert.equal(result.status, 2, `${name}: ${result.stderr}`);
+      assert.match(result.stderr, /contains the literal \[redacted\] marker/, name);
+      assert.match(result.stderr, /--allow-redacted/, name);
+      assert.equal(result.stdout, "", name);
+      await assert.rejects(readFile(callsFile), { code: "ENOENT" }, `${name} must not invoke the provider CLI`);
+    }
+  }
+});
+
+test("writes a body containing the redaction marker when --allow-redacted is passed", async (t) => {
+  const directory = await fixture(t, {
+    git: 'printf "%s\\n" "git@github.com:owner/project.git"',
+    gh: `if [ "$1 $2" = "issue comment" ] && grep -q '\\[redacted\\]' "$5"; then printf '%s\\n' 'https://github.com/owner/project/issues/7#issuecomment-1'; else exit 99; fi`,
+  });
+  const bodyFile = path.join(directory, "body.md");
+  await writeFile(bodyFile, "CI log excerpt: https://[redacted]@github.com/owner/project\n");
+  const result = invoke(directory, ["issue", "comment", "7", "--body-file", bodyFile, "--allow-redacted"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    provider: "github", operation: "issue.comment", repository: "owner/project", number: 7,
+    success: true, url: "https://github.com/owner/project/issues/7#issuecomment-1",
+  });
+});
+
 test("detects GitHub from origin without running gh beyond its version probe", async (t) => {
   const directory = await fixture(t, {
     git: 'printf "%s\\n" "git@github.com:owner/project.git"',
@@ -1946,7 +2059,8 @@ test("only values of at least 8 characters in whole-word sensitive variable name
     USE_LOCAL_OAUTH: "oauth-long-value",
   });
   assert.equal(result.status, 7);
-  assert.match(result.stderr, /short=abc1234 long=\[redacted\] key=\[redacted\] run=\[redacted\] flag=oauth-long-value/);
+  // SSH_AUTH_SOCK names a sensitive word but holds a socket path, which is not a secret.
+  assert.match(result.stderr, /short=abc1234 long=\[redacted\] key=\[redacted\] run=\/tmp\/agent\.sock flag=oauth-long-value/);
   assert.equal(result.stdout, "");
 });
 
