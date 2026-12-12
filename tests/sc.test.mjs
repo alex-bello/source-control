@@ -1394,6 +1394,76 @@ test("normalizes a GitHub general PR comment without treating it as PR creation"
   });
 });
 
+// tea echoes the whole PR or issue after a write, body included, so user-authored links come first.
+const forgejoEchoWithUnrelatedUrls = (realUrl) => `
+if [ "$1" = "logins" ]; then printf '%s\\n' '[{"url":"https://forge.example"}]'; exit 0; fi
+printf '%s\\n' '# Feature (#14)' \\
+  'Generated with [Claude Code](https://claude.com/claude-code).' \\
+  'See https://forge.example/owner/project/pulls/13 and https://mirror.example/owner/project/pulls/14,' \\
+  'https://forge.example/owner/project/pulls/14?tab=files https://forge.example/other/project/issues/14' \\
+  ${realUrl ? `'${realUrl}'` : "''"}`;
+
+test("reports the Forgejo target URL, not an unrelated URL echoed before it", async (t) => {
+  const cases = [
+    { args: ["pr", "ready", "14"], operation: "pr.ready", url: "https://forge.example/owner/project/pulls/14" },
+    { args: ["pr", "edit", "14", "--body-file"], operation: "pr.edit", url: "https://forge.example/owner/project/pulls/14" },
+    { args: ["issue", "edit", "14", "--body-file"], operation: "issue.edit", url: "https://forge.example/owner/project/issues/14" },
+    { args: ["issue", "close", "14"], operation: "issue.close", url: "https://forge.example/owner/project/issues/14" },
+    { args: ["issue", "comment", "14", "--body-file"], operation: "issue.comment", url: "https://forge.example/owner/project/issues/14#issuecomment-7" },
+    { args: ["pr", "comment", "14", "--body-file"], operation: "pr.comment", url: "https://forge.example/owner/project/pulls/14#issuecomment-8" },
+  ];
+  for (const { args, operation, url } of cases) {
+    const directory = await fixture(t, {
+      git: 'printf "%s\\n" "ssh://git@forge.example/owner/project.git"',
+      tea: forgejoEchoWithUnrelatedUrls(url),
+    });
+    const bodyFile = path.join(directory, "body.md");
+    await writeFile(bodyFile, "See https://claude.com/claude-code");
+    const result = invoke(directory, args.at(-1) === "--body-file" ? [...args, bodyFile] : args);
+    assert.equal(result.status, 0, `${operation}: ${result.stderr}`);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      provider: "forgejo", operation, repository: "owner/project", number: 14, success: true, url,
+    }, operation);
+  }
+});
+
+test("never reports an unrelated echoed URL when Forgejo prints no target URL", async (t) => {
+  for (const [args, operation, url] of [
+    [["pr", "ready", "14"], "pr.ready", "https://forge.example/owner/project/pulls/14"],
+    [["issue", "close", "14"], "issue.close", null],
+  ]) {
+    const directory = await fixture(t, {
+      git: 'printf "%s\\n" "ssh://git@forge.example/owner/project.git"',
+      tea: forgejoEchoWithUnrelatedUrls(null),
+    });
+    const result = invoke(directory, args);
+    assert.equal(result.status, 0, `${operation}: ${result.stderr}`);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      provider: "forgejo", operation, repository: "owner/project", number: 14, success: true, url,
+    }, operation);
+  }
+});
+
+test("reports the GitHub target URL, not an unrelated URL printed before it", async (t) => {
+  for (const [args, operation, output, url] of [
+    [["pr", "edit", "12", "--body-file"], "pr.edit",
+      "https://claude.com/claude-code\\nhttps://github.com/owner/project/pull/11\\nhttps://github.com/owner/project/pull/12", "https://github.com/owner/project/pull/12"],
+    [["issue", "close", "12"], "issue.close", "Closed issue owner/project#12 (Docs at https://claude.com/claude-code)", null],
+  ]) {
+    const directory = await fixture(t, {
+      git: 'printf "%s\\n" "git@github.com:owner/project.git"',
+      gh: `printf '${output}\\n'`,
+    });
+    const bodyFile = path.join(directory, "body.md");
+    await writeFile(bodyFile, "Body");
+    const result = invoke(directory, args.at(-1) === "--body-file" ? [...args, bodyFile] : args);
+    assert.equal(result.status, 0, `${operation}: ${result.stderr}`);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      provider: "github", operation, repository: "owner/project", number: 12, success: true, url,
+    }, operation);
+  }
+});
+
 test("propagates provider failures for draft promotion", async (t) => {
   for (const scripts of [
     {
