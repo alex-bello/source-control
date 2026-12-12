@@ -827,6 +827,36 @@ function pullRequestIdentity(value: string, provider: Provider, repository: stri
   };
 }
 
+// Native write commands may echo user-authored text (tea prints the whole PR or issue, body included),
+// so only a URL that names this exact issue or pull request counts as the target's URL.
+function targetUrlFromOutput(output: string, provider: Provider, repository: string | null, number: number, expectedHost: string | null): string | null {
+  if (!repository) return null;
+  const repositoryParts = repository.split("/");
+  const allowedKinds = provider === "github" ? ["issues", "pull"] : ["issues", "pulls"];
+  for (const value of extractOutputUrls(output)) {
+    let source;
+    try {
+      source = new URL(value);
+    } catch {
+      continue;
+    }
+    const parts = source.pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+    if (["http:", "https:"].includes(source.protocol)
+      && (!expectedHost || source.hostname.toLowerCase() === expectedHost.toLowerCase())
+      && !source.username
+      && !source.password
+      && !source.search
+      && (!source.hash || /^#issuecomment-\d+$/.test(source.hash))
+      && parts.length === repositoryParts.length + 2
+      && parts.slice(0, repositoryParts.length).join("/") === repository
+      && allowedKinds.includes(parts[repositoryParts.length])
+      && parts[repositoryParts.length + 1] === String(number)) {
+      return source.href;
+    }
+  }
+  return null;
+}
+
 function normalizeCreatedPullRequest(output: string, provider: Provider, repository: string | null, parsed: ParsedOptions, expectedHost: string | null = null): JsonRecord {
   const structured = structuredOutputUrls(output);
   const urls = structured.foundStructuredOutput ? structured.urls : extractOutputUrls(output);
@@ -861,6 +891,8 @@ function normalizeCreatedPullRequest(output: string, provider: Provider, reposit
 function github(operation: string, args: string[], options: GlobalOptions): void {
   const repo = repository(options);
   const scoped = repoArgs("github", options);
+  const targetUrl = (stdout: string, number: string) =>
+    targetUrlFromOutput(stdout, "github", repo, Number(number), hostFromRemote(remoteUrl(options.remote)));
   if (operation === "label.list") {
     const data = parseJson(run("gh", ["label", "list", "--limit", String(options.limit), "--json", "id,name,color,description", ...scoped]).stdout, operation);
     emit({ provider: "github", operation, repository: repo, items: data.map(normalizeLabel) });
@@ -962,7 +994,7 @@ function github(operation: string, args: string[], options: GlobalOptions): void
       if (!options.repo) native.push(...mutationRepoArgs(targetRepo));
     }
     const result = run("gh", native);
-    emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
+    emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
   }
   if (operation === "issue.remove-label") {
@@ -1002,13 +1034,13 @@ function github(operation: string, args: string[], options: GlobalOptions): void
     const number = requireValue(parsed._[0], "pull request number");
     requireFile(parsed["body-file"], "--body-file");
     const result = run("gh", ["pr", "edit", number, "--body-file", parsed["body-file"], ...scoped]);
-    emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
+    emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
   }
   if (operation === "issue.close") {
     const number = requireValue(args[0], "issue number");
     const result = run("gh", ["issue", "close", number, ...scoped]);
-    emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
+    emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
   }
   if (operation === "issue.comment" || operation === "pr.comment") {
@@ -1017,7 +1049,7 @@ function github(operation: string, args: string[], options: GlobalOptions): void
     requireFile(parsed["body-file"], "--body-file");
     const resource = operation.split(".")[0];
     const result = run("gh", [resource, "comment", number, "--body-file", parsed["body-file"], ...scoped]);
-    emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
+    emit({ provider: "github", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
   }
   if (operation === "pr.list") {
@@ -1081,7 +1113,7 @@ function github(operation: string, args: string[], options: GlobalOptions): void
       repository: repo,
       number: Number(number),
       success: true,
-      url: urlFromOutput(result.stdout) ?? canonicalPullRequestUrl(repo, Number(number), hostFromRemote(remoteUrl(options.remote))),
+      url: targetUrl(result.stdout, number) ?? canonicalPullRequestUrl(repo, Number(number), hostFromRemote(remoteUrl(options.remote))),
     });
     return;
   }
@@ -1097,6 +1129,8 @@ function github(operation: string, args: string[], options: GlobalOptions): void
 function forgejo(operation: string, args: string[], options: GlobalOptions): void {
   const repo = repository(options);
   const scoped = repoArgs("forgejo", options);
+  const targetUrl = (stdout: string, number: string) =>
+    targetUrlFromOutput(stdout, "forgejo", repo, Number(number), hostFromRemote(remoteUrl(options.remote)));
   const labelScoped = forgejoLabelRepoArgs(options);
   if (operation === "label.list") {
     const data = listForgejoLabels(labelScoped, options.limit, 1, operation);
@@ -1235,7 +1269,7 @@ function forgejo(operation: string, args: string[], options: GlobalOptions): voi
       if (!options.repo) native.push(...mutationRepoArgs(targetRepo));
     }
     const result = run("tea", native);
-    emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
+    emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
   }
   if (operation === "issue.remove-label") {
@@ -1275,13 +1309,13 @@ function forgejo(operation: string, args: string[], options: GlobalOptions): voi
     const number = requireValue(parsed._[0], "pull request number");
     const body = requireFile(parsed["body-file"], "--body-file");
     const result = run("tea", ["pulls", "edit", number, "--description", body, ...scoped]);
-    emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
+    emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
   }
   if (operation === "issue.close") {
     const number = requireValue(args[0], "issue number");
     const result = run("tea", ["issues", "close", number, ...scoped]);
-    emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
+    emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
   }
   if (operation === "issue.comment" || operation === "pr.comment") {
@@ -1289,7 +1323,7 @@ function forgejo(operation: string, args: string[], options: GlobalOptions): voi
     const number = requireValue(parsed._[0], `${operation.split(".")[0]} number`);
     const body = requireFile(parsed["body-file"], "--body-file");
     const result = run("tea", ["comments", "add", number, body, ...scoped]);
-    emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: urlFromOutput(result.stdout) });
+    emit({ provider: "forgejo", operation, repository: repo, number: Number(number), success: true, url: targetUrl(result.stdout, number) });
     return;
   }
   if (operation === "pr.diff" || operation === "pr.checks") {
@@ -1337,7 +1371,7 @@ function forgejo(operation: string, args: string[], options: GlobalOptions): voi
       repository: repo,
       number: Number(number),
       success: true,
-      url: urlFromOutput(result.stdout) ?? canonicalPullRequestUrl(repo, Number(number), hostFromRemote(remoteUrl(options.remote))),
+      url: targetUrl(result.stdout, number) ?? canonicalPullRequestUrl(repo, Number(number), hostFromRemote(remoteUrl(options.remote))),
     });
     return;
   }
