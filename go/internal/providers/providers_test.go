@@ -54,7 +54,7 @@ func TestGitHubProviderV1Operations(t *testing.T) {
 		t.Fatalf("ValidateToken = %q, %v", user, err)
 	}
 	repo, err := p.GetRepository(context.Background(), "acme", "widget")
-	if err != nil || repo.FullName != "acme/widget" || !repo.Private {
+	if err != nil || repo.FullName != "acme/widget" || repo.Visibility == nil || *repo.Visibility != "private" {
 		t.Fatalf("GetRepository = %#v, %v", repo, err)
 	}
 	labels, err := p.ListLabels(context.Background(), "acme", "widget")
@@ -113,7 +113,7 @@ func TestForgejoProviderV1Operations(t *testing.T) {
 		t.Fatalf("ValidateToken = %q, %v", user, err)
 	}
 	repo, err := p.GetRepository(context.Background(), "acme", "widget")
-	if err != nil || repo.FullName != "acme/widget" || !repo.Private {
+	if err != nil || repo.FullName != "acme/widget" || repo.Visibility == nil || *repo.Visibility != "private" {
 		t.Fatalf("GetRepository = %#v, %v", repo, err)
 	}
 	labels, err := p.ListLabels(context.Background(), "acme", "widget")

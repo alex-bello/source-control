@@ -207,7 +207,7 @@ func addIssueCommands(root *cobra.Command, redactor *core.Redactor, store core.C
 			if e := p.RemoveIssueLabel(cmd.Context(), o, r, n, id); e != nil {
 				return core.NewError(core.ErrorNative, "issue label removal failed")
 			}
-			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": provider, "operation": "issue.remove-label", "repository": repo, "number": n, "success": true})
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": provider, "operation": "issue.remove-label", "repository": repo, "issue_number": n, "label_id": id, "success": true})
 		})
 	}}
 	setup(remove)

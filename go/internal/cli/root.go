@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"sort"
 	"strings"
 
 	"git.dageniusal.top/operator/source-control/go/internal/core"
@@ -55,22 +57,52 @@ func NewRootCommandWithStore(redactor *core.Redactor, store core.CredentialStore
 }
 
 func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store core.CredentialStore) {
-	capabilityProvider, capabilityHost := "", ""
+	capabilityProvider, capabilityHost, capabilityRepo := "", "", ""
+	remoteName := "origin"
+	providerCommand := &cobra.Command{Use: "provider", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		id, detectedRepo, err := detectProviderIdentity(cmd, capabilityProvider, capabilityRepo, remoteName)
+		if err != nil {
+			return err
+		}
+		var repository any
+		if detectedRepo != "" {
+			repository = detectedRepo
+		}
+		return writeJSON(cmd.OutOrStdout(), map[string]any{
+			"provider": id, "operation": "provider", "repository": repository,
+			"tool": providerToolMetadata(id),
+		})
+	}}
+	providerCommand.Flags().StringVar(&capabilityProvider, "provider", "", "github or forgejo")
+	providerCommand.Flags().StringVar(&capabilityHost, "host", "", "provider host")
+	providerCommand.Flags().StringVar(&capabilityRepo, "repo", "", "OWNER/NAME")
+	providerCommand.Flags().StringVar(&remoteName, "remote", "origin", "Git remote used for provider detection")
+	root.AddCommand(providerCommand)
 	capabilities := &cobra.Command{Use: "capabilities", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		id, err := providerID(capabilityProvider)
+		id, detectedRepo, err := detectProviderIdentity(cmd, capabilityProvider, capabilityRepo, remoteName)
 		if err != nil {
 			return err
 		}
 		caps := core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true}
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "capabilities": caps})
+		var repository any
+		if detectedRepo != "" {
+			repository = detectedRepo
+		}
+		return writeJSON(cmd.OutOrStdout(), map[string]any{
+			"provider": id, "operation": "capabilities", "repository": repository,
+			"tool": providerToolMetadata(id), "capabilities": caps,
+		})
 	}}
 	capabilities.Flags().StringVar(&capabilityProvider, "provider", "", "github or forgejo")
 	capabilities.Flags().StringVar(&capabilityHost, "host", "", "provider host")
+	capabilities.Flags().StringVar(&capabilityRepo, "repo", "", "OWNER/NAME")
+	capabilities.Flags().StringVar(&remoteName, "remote", "origin", "Git remote used for provider detection")
 	root.AddCommand(capabilities)
 	auth := &cobra.Command{Use: "auth", Short: "Manage application credentials"}
-	var provider, host string
+	var provider, host, authRepo string
 	auth.PersistentFlags().StringVar(&provider, "provider", "", "github or forgejo")
 	auth.PersistentFlags().StringVar(&host, "host", "", "provider host")
+	auth.PersistentFlags().StringVar(&authRepo, "repo", "", "OWNER/NAME")
 	login := &cobra.Command{Use: "login", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		id, err := providerID(provider)
 		if err != nil {
@@ -135,7 +167,7 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 			return err
 		}
 		if token == "" {
-			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "host": host, "authenticated": false})
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "auth.status", "repository": nullableString(authRepo), "host": host, "authenticated": false, "tool": providerToolMetadata(id)})
 		}
 		redactor.AddSecret(token)
 		p, err := makeProvider(id, host, token)
@@ -144,9 +176,9 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 		}
 		account, err := p.ValidateToken(cmd.Context())
 		if err != nil {
-			return core.NewError(core.ErrorAuthentication, "provider authentication failed")
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "auth.status", "repository": nullableString(authRepo), "host": host, "authenticated": false, "tool": providerToolMetadata(id)})
 		}
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "host": host, "account": account, "authenticated": true, "credential_source": source})
+		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "auth.status", "repository": nullableString(authRepo), "host": host, "account": account, "authenticated": true, "credential_source": source, "tool": providerToolMetadata(id)})
 	}}
 	auth.AddCommand(login, logout, status)
 	root.AddCommand(auth)
@@ -158,7 +190,8 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 			if err != nil {
 				return core.NewError(core.ErrorNative, "repository request failed")
 			}
-			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "repo.view", "repository": repo, "data": r})
+			item := map[string]any{"name": r.FullName, "description": nullableString(r.Description), "url": nullableString(r.URL), "visibility": r.Visibility, "fork": r.Fork, "defaultBranch": nullableString(r.DefaultBranch)}
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "repo.view", "repository": repo, "item": item})
 		})
 	}}
 	view.Flags().StringVar(&provider, "provider", "", "github or forgejo")
@@ -174,30 +207,131 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 	var name, color, description string
 	create.RunE = func(cmd *cobra.Command, _ []string) error {
 		return withProvider(cmd, provider, host, repo, store, redactor, func(p core.OperationsV1, id core.ProviderID, o, r string) error {
-			v, err := p.CreateLabel(cmd.Context(), o, r, core.Label{Name: name, Color: color, Description: description})
+			created, err := p.CreateLabel(cmd.Context(), o, r, core.Label{Name: name, Color: color, Description: description})
 			if err != nil {
 				return core.NewError(core.ErrorNative, "label creation failed")
 			}
-			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "label.create", "repository": repo, "data": v})
+			if id == core.ProviderForgejo {
+				visible, err := p.ListLabels(cmd.Context(), o, r)
+				if err != nil {
+					return core.NewError(core.ErrorNormalize, "could not verify created label")
+				}
+				found := false
+				for _, label := range visible {
+					if label.Name == created.Name {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return core.NewError(core.ErrorNormalize, "created label was not visible after creation")
+				}
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "label.create", "repository": repo, "name": name, "success": true, "output": ""})
 		})
 	}
 	create.Flags().StringVar(&name, "name", "", "label name")
 	create.Flags().StringVar(&color, "color", "808080", "hex color")
 	create.Flags().StringVar(&description, "description", "", "label description")
 	_ = create.MarkFlagRequired("name")
+	var labelID string
 	deleteCmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		return withProvider(cmd, provider, host, repo, store, redactor, func(p core.OperationsV1, id core.ProviderID, o, r string) error {
-			if err := p.DeleteLabel(cmd.Context(), o, r, name); err != nil {
+			rows, err := p.ListLabels(cmd.Context(), o, r)
+			if err != nil {
+				return core.NewError(core.ErrorNative, "label list failed")
+			}
+			labelName := ""
+			matches := 0
+			for _, row := range rows {
+				if row.ID == labelID {
+					labelName = row.Name
+					matches++
+				}
+			}
+			if matches != 1 {
+				return core.NewError(core.ErrorNormalize, "label ID did not resolve uniquely")
+			}
+			nameMatches := 0
+			for _, row := range rows {
+				if row.Name == labelName {
+					nameMatches++
+				}
+			}
+			if nameMatches != 1 {
+				return core.NewError(core.ErrorNormalize, "label name is ambiguous")
+			}
+			if err := p.DeleteLabel(cmd.Context(), o, r, labelName); err != nil {
 				return core.NewError(core.ErrorNative, "label deletion failed")
 			}
-			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "label.delete", "repository": repo, "data": map[string]any{"name": name, "success": true}})
+			after, err := p.ListLabels(cmd.Context(), o, r)
+			if err != nil {
+				return core.NewError(core.ErrorNormalize, "could not verify label deletion")
+			}
+			beforeIDs := make([]string, 0, len(rows))
+			afterIDs := make([]string, 0, len(after))
+			for _, row := range rows {
+				if row.ID != labelID {
+					beforeIDs = append(beforeIDs, row.ID)
+				}
+			}
+			for _, row := range after {
+				if row.ID == labelID {
+					return core.NewError(core.ErrorNormalize, "label ID remains after deletion")
+				}
+				afterIDs = append(afterIDs, row.ID)
+			}
+			sort.Strings(beforeIDs)
+			sort.Strings(afterIDs)
+			if !equalStrings(beforeIDs, afterIDs) {
+				return core.NewError(core.ErrorNormalize, "label deletion changed an unexpected label ID")
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "label.delete", "repository": repo, "label_id": labelID, "success": true})
 		})
 	}
-	deleteCmd.Flags().StringVar(&name, "name", "", "label name")
-	_ = deleteCmd.MarkFlagRequired("name")
+	deleteCmd.Flags().StringVar(&labelID, "id", "", "label ID")
+	_ = deleteCmd.MarkFlagRequired("id")
 	labels.AddCommand(list, create, deleteCmd)
 	root.AddCommand(labels)
 	addPullRequestCommands(root, redactor, store)
+}
+
+func providerToolMetadata(id core.ProviderID) map[string]any {
+	tool, minimum := "gh", "2.57.0"
+	if id == core.ProviderForgejo {
+		tool, minimum = "tea", "0.15.0"
+	}
+	// The Go implementation makes direct API calls and does not depend on the
+	// native CLI, so its local version/support state is intentionally unknown.
+	return map[string]any{"tool": tool, "version": nil, "minimum": minimum, "supported": nil}
+}
+
+func detectProviderIdentity(cmd *cobra.Command, selectedProvider, selectedRepo, remoteName string) (core.ProviderID, string, error) {
+	if selectedProvider != "" {
+		id, err := providerID(selectedProvider)
+		return id, selectedRepo, err
+	}
+	if strings.TrimSpace(remoteName) == "" {
+		return "", "", core.NewError(core.ErrorUsage, "--remote must not be empty")
+	}
+	output, err := exec.CommandContext(cmd.Context(), "git", "remote", "get-url", remoteName).Output()
+	if err != nil {
+		return "", "", core.NewError(core.ErrorDetection, "provider could not be detected from Git remote %q", remoteName)
+	}
+	host, repository, ok := parseGitRemote(strings.TrimSpace(string(output)))
+	if !ok {
+		return "", "", core.NewError(core.ErrorDetection, "provider could not be detected from Git remote %q", remoteName)
+	}
+	repository = strings.TrimSuffix(strings.Trim(repository, "/"), ".git")
+	parts := strings.Split(repository, "/")
+	if len(parts) < 2 {
+		return "", "", core.NewError(core.ErrorDetection, "repository could not be parsed from Git remote %q", remoteName)
+	}
+	repository = strings.Join(parts[len(parts)-2:], "/")
+	if strings.EqualFold(host, "github.com") {
+		return core.ProviderGitHub, repository, nil
+	}
+	return core.ProviderForgejo, repository, nil
 }
 
 func labelCommand(name string, provider, host, repo *string, store core.CredentialStore, redactor *core.Redactor) *cobra.Command {
@@ -207,7 +341,7 @@ func labelCommand(name string, provider, host, repo *string, store core.Credenti
 			if err != nil {
 				return core.NewError(core.ErrorNative, "label list failed")
 			}
-			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "label.list", "repository": *repo, "data": rows})
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "label.list", "repository": *repo, "items": rows})
 		})
 	}}
 	c.Flags().StringVar(provider, "provider", "", "github or forgejo")
@@ -215,6 +349,25 @@ func labelCommand(name string, provider, host, repo *string, store core.Credenti
 	c.Flags().StringVar(repo, "repo", "", "OWNER/NAME")
 	_ = c.MarkFlagRequired("repo")
 	return c
+}
+
+func nullableString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 func withProvider(cmd *cobra.Command, raw, host, repo string, store core.CredentialStore, redactor *core.Redactor, fn func(core.OperationsV1, core.ProviderID, string, string) error) error {
 	id, err := providerID(raw)

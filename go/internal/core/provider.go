@@ -40,9 +40,12 @@ type CredentialStore interface {
 }
 
 type Repository struct {
-	FullName string `json:"full_name"`
-	URL      string `json:"url"`
-	Private  bool   `json:"private"`
+	FullName      string  `json:"full_name"`
+	Description   string  `json:"description"`
+	URL           string  `json:"url"`
+	Visibility    *string `json:"visibility"`
+	Fork          bool    `json:"fork"`
+	DefaultBranch string  `json:"default_branch"`
 }
 
 type Label struct {

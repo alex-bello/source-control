@@ -2,8 +2,10 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -58,7 +60,15 @@ func (p *GitHub) GetRepository(ctx context.Context, owner, repo string) (core.Re
 	if err != nil {
 		return core.Repository{}, safeError(err)
 	}
-	return core.Repository{FullName: r.GetFullName(), URL: r.GetHTMLURL(), Private: r.GetPrivate()}, nil
+	var visibility *string
+	if r.Private != nil {
+		value := "public"
+		if *r.Private {
+			value = "private"
+		}
+		visibility = &value
+	}
+	return core.Repository{FullName: r.GetFullName(), Description: r.GetDescription(), URL: r.GetHTMLURL(), Visibility: visibility, Fork: r.GetFork(), DefaultBranch: r.GetDefaultBranch()}, nil
 }
 func (p *GitHub) ListLabels(ctx context.Context, owner, repo string) ([]core.Label, error) {
 	out := make([]core.Label, 0)
@@ -69,7 +79,7 @@ func (p *GitHub) ListLabels(ctx context.Context, owner, repo string) ([]core.Lab
 			return nil, safeError(err)
 		}
 		for _, r := range rows {
-			out = append(out, core.Label{ID: fmt.Sprint(r.GetID()), Name: r.GetName(), Color: r.GetColor(), Description: r.GetDescription()})
+			out = append(out, core.Label{ID: r.GetNodeID(), Name: r.GetName(), Color: r.GetColor(), Description: r.GetDescription()})
 		}
 		pagesRead++
 		if response.NextPage == 0 {
@@ -157,12 +167,53 @@ func (p *Forgejo) ValidateToken(context.Context) (string, error) {
 	}
 	return u.UserName, nil
 }
-func (p *Forgejo) GetRepository(_ context.Context, owner, repo string) (core.Repository, error) {
-	r, _, err := p.client.GetRepo(owner, repo)
+func (p *Forgejo) GetRepository(ctx context.Context, owner, repo string) (core.Repository, error) {
+	endpoint := p.host + "/api/v1/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return core.Repository{}, fmt.Errorf("configure Forgejo repository request")
+	}
+	if p.token != "" {
+		req.Header.Set("Authorization", "token "+p.token)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return core.Repository{}, safeError(err)
 	}
-	return core.Repository{FullName: r.FullName, URL: r.HTMLURL, Private: r.Private}, nil
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return core.Repository{}, fmt.Errorf("Forgejo repository request failed with HTTP status %d", resp.StatusCode)
+	}
+	var r struct {
+		FullName      string  `json:"full_name"`
+		Description   string  `json:"description"`
+		URL           string  `json:"html_url"`
+		Visibility    *string `json:"visibility"`
+		Private       *bool   `json:"private"`
+		Internal      *bool   `json:"internal"`
+		Fork          bool    `json:"fork"`
+		DefaultBranch string  `json:"default_branch"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return core.Repository{}, fmt.Errorf("decode Forgejo repository response")
+	}
+	visibility := r.Visibility
+	if visibility == nil {
+		if r.Internal != nil && *r.Internal {
+			value := "internal"
+			visibility = &value
+		} else if r.Private != nil {
+			value := "public"
+			if *r.Private {
+				value = "private"
+			}
+			visibility = &value
+		}
+	} else {
+		value := strings.ToLower(*visibility)
+		visibility = &value
+	}
+	return core.Repository{FullName: r.FullName, Description: r.Description, URL: r.URL, Visibility: visibility, Fork: r.Fork, DefaultBranch: r.DefaultBranch}, nil
 }
 func (p *Forgejo) ListLabels(_ context.Context, owner, repo string) ([]core.Label, error) {
 	out := make([]core.Label, 0)

@@ -166,7 +166,7 @@ func (p *GitHub) RemoveIssueLabel(ctx context.Context, o, r string, n int64, id 
 		return safeError(err)
 	}
 	for _, l := range labels {
-		if id == fmt.Sprint(l.GetID()) || id == l.GetName() {
+		if id == l.GetNodeID() || id == fmt.Sprint(l.GetID()) || id == l.GetName() {
 			_, err := p.client.Issues.RemoveLabelForIssue(ctx, o, r, int(n), l.GetName())
 			if err != nil {
 				return safeError(err)

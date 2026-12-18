@@ -26,7 +26,11 @@ func addPullRequestCommands(root *cobra.Command, redactor *core.Redactor, store 
 			if err != nil {
 				return core.NewError(core.ErrorNative, "pull request list failed")
 			}
-			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "pr.list", "repository": repo, "items": rows})
+			items := make([]pullRequestOutput, 0, len(rows))
+			for _, row := range rows {
+				items = append(items, newPullRequestOutput(row))
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "pr.list", "repository": repo, "items": items})
 		})
 	}}
 	list.Flags().StringVar(&listState, "state", "open", "open, closed, or all")
@@ -37,7 +41,7 @@ func addPullRequestCommands(root *cobra.Command, redactor *core.Redactor, store 
 		if err != nil {
 			return core.NewError(core.ErrorNative, "pull request view failed")
 		}
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "pr.view", "repository": repo, "item": row})
+		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "pr.view", "repository": repo, "item": newPullRequestOutput(row)})
 	})
 	pr.AddCommand(view)
 
@@ -46,7 +50,11 @@ func addPullRequestCommands(root *cobra.Command, redactor *core.Redactor, store 
 		if err != nil {
 			return core.NewError(core.ErrorNative, "pull request comments failed")
 		}
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "pr.comments", "repository": repo, "number": n, "items": rows})
+		items := make([]pullRequestCommentOutput, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, newPullRequestCommentOutput(row))
+		}
+		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "pr.comments", "repository": repo, "number": n, "items": items})
 	})
 	pr.AddCommand(comments)
 
@@ -64,7 +72,7 @@ func addPullRequestCommands(root *cobra.Command, redactor *core.Redactor, store 
 		if err != nil {
 			return core.NewError(core.ErrorNative, "pull request checks failed")
 		}
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "pr.checks", "repository": repo, "number": n, "items": rows})
+		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "pr.checks", "repository": repo, "number": n, "items": normalizePullRequestChecks(rows)})
 	})
 	pr.AddCommand(checks)
 
@@ -150,6 +158,65 @@ func addPullRequestCommands(root *cobra.Command, redactor *core.Redactor, store 
 	})
 	pr.AddCommand(checkout)
 	root.AddCommand(pr)
+}
+
+// pullRequestOutput preserves the normalized TypeScript CLI representation of
+// mergeability, which is an enum string rather than the provider API boolean.
+type pullRequestOutput struct {
+	core.PullRequest
+	Mergeable *string `json:"mergeable"`
+}
+
+func newPullRequestOutput(row core.PullRequest) pullRequestOutput {
+	var mergeable *string
+	if row.Mergeable != nil {
+		state := "CONFLICTING"
+		if *row.Mergeable {
+			state = "MERGEABLE"
+		}
+		mergeable = &state
+	}
+	return pullRequestOutput{PullRequest: row, Mergeable: mergeable}
+}
+
+func normalizePullRequestChecks(rows []core.PullRequestCheck) []core.PullRequestCheck {
+	items := make([]core.PullRequestCheck, 0, len(rows))
+	for _, row := range rows {
+		state := strings.ToLower(row.State)
+		switch state {
+		case "success":
+			row.State = "pass"
+		case "failure", "timed_out", "action_required":
+			row.State = "fail"
+		case "cancelled":
+			row.State = "cancel"
+		case "skipped":
+			row.State = "skip"
+		case "queued", "in_progress", "pending":
+			row.State = "pending"
+		default:
+			row.State = state
+		}
+		items = append(items, row)
+	}
+	return items
+}
+
+type pullRequestCommentOutput struct {
+	ID        any    `json:"id"`
+	Author    string `json:"author"`
+	Body      string `json:"body"`
+	URL       string `json:"url"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+func newPullRequestCommentOutput(row core.PullRequestComment) pullRequestCommentOutput {
+	var id any = row.ID
+	if n, err := strconv.ParseInt(row.ID, 10, 64); err == nil {
+		id = n
+	}
+	return pullRequestCommentOutput{ID: id, Author: row.Author, Body: row.Body, URL: row.URL, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
 }
 
 type prAction func(*cobra.Command, core.PullRequestsV1, core.ProviderID, string, string, int) error
