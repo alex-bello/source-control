@@ -1,0 +1,97 @@
+# Standalone Go CLI
+
+The Go candidate is named `sc-go` during development. It runs beside the
+existing TypeScript `scripts/sc`; it does not replace that command. From this
+directory, run `make run ARGS='--help'`, or build it with `make build`. The
+default output is `bin/sc-go` (`bin/sc-go.exe` on Windows when cross-building).
+
+## Build and install
+
+Release builds target macOS amd64/arm64, Linux amd64/arm64, and Windows amd64.
+Each binary is self-contained and does not require Node, npm, Go, `gh`, or
+`tea` at runtime. Git remains required for Git-native operations. Release
+artifacts are named `sc-go-<os>-<arch>` with `.exe` on Windows and include a
+SHA-256 checksum file. The tagged Forgejo workflow is `.forgejo/workflows/release.yml`.
+
+Download the artifact matching your operating system and architecture, verify
+its checksum with `sha256sum -c <binary>.sha256` (on Windows use
+`Get-FileHash <binary> -Algorithm SHA256` and compare the value), then place it
+in a directory on `PATH`.
+
+### Windows PATH setup
+
+In PowerShell, create a per-user tools directory, copy `sc-go.exe` there, and
+add that directory to the user PATH:
+
+```powershell
+$tools = "$env:LOCALAPPDATA\Programs\sc-go"
+New-Item -ItemType Directory -Force $tools
+Copy-Item .\sc-go-windows-amd64.exe "$tools\sc-go.exe"
+[Environment]::SetEnvironmentVariable("Path", ([Environment]::GetEnvironmentVariable("Path", "User") + ";" + $tools), "User")
+```
+
+Open a new PowerShell or Command Prompt window and run `sc-go --help` and
+`sc-go --version`. In Command Prompt, users can add the same directory through
+Windows Settings → System → About → Advanced system settings → Environment
+Variables → User variables → Path.
+
+### PowerShell completion
+
+The Cobra command supports PowerShell completion. Add this line to the current
+PowerShell session to enable it:
+
+```powershell
+sc-go completion powershell | Out-String | Invoke-Expression
+```
+
+To install it persistently, append the generated script to the profile:
+
+```powershell
+sc-go completion powershell | Add-Content -Path $PROFILE
+```
+
+If the profile does not exist, create it first with
+`New-Item -ItemType File -Force $PROFILE`. Restart PowerShell and verify that
+`sc-go <Tab>` offers commands.
+
+## Authentication and providers
+
+The application owns provider authentication and never imports credentials
+from `gh` or `tea`. `sc-go auth login --provider github` and
+`sc-go auth login --provider forgejo --host https://forge.example` read a token
+from standard input, validate it with the provider, and store it in the
+operating system credential store. Do not place tokens in command-line
+arguments or shell history. Use `sc-go auth status` to validate the selected
+credential and `sc-go auth logout` to remove the stored credential.
+
+The GitHub adapter uses `github.com/google/go-github` v93.0.0, and the Forgejo
+adapter uses `codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v4` v4.0.0; these
+versions are pinned in `go/go.mod`. Each SDK handles its provider's API types
+and requests inside the adapter. The adapters translate those results into
+the shared provider contract, keeping the CLI and normalized output common
+across GitHub and Forgejo.
+
+On macOS credentials use Keychain; on Windows they use Windows Credential
+Manager; on Linux they use Secret Service when available. The CLI does not
+fall back to plaintext files. Headless environments can supply
+`SC_GITHUB_TOKEN` or `SC_FORGEJO_TOKEN` for noninteractive commands. Environment
+credentials remain under the caller's control and are not removed by logout.
+The current command set covers repository, label, issue, and pull-request
+operations; provider capability differences and unsupported operations are
+reported by the selected adapter. Git-native branch and worktree operations
+remain Git commands.
+
+## Migration and rollback
+
+The TypeScript implementation and installed `scripts/sc` entry point remain
+the active command during this parallel-development phase. The Go binary is a
+separate candidate; users should keep both available. Cutover requires the
+compatibility, authentication, installation, and supported-platform release
+gates to pass and receive explicit approval. To roll back after an approved
+cutover, restore the prior TypeScript entry point and keep the Go binary
+available for diagnosis; do not delete TypeScript sources or bundles until
+rollback is no longer needed.
+
+After cutover, users must authenticate again with `sc-go auth login`: existing
+`gh`/`tea` credentials are not imported. Verify credentials with `sc-go auth
+status` before removing any old CLI configuration.

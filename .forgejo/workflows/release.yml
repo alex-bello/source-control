@@ -1,0 +1,66 @@
+name: Go release build
+
+on:
+  push:
+    tags: ["sc-go-v*"]
+  workflow_dispatch:
+
+jobs:
+  windows-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Build and verify Windows command and completion
+        working-directory: go
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          go build -o dist/sc-go.exe ./cmd/sc
+          .\dist\sc-go.exe --help | Out-Null
+          .\dist\sc-go.exe --version | Out-Null
+          .\dist\sc-go.exe completion powershell | Set-Content -Path $env:TEMP\sc-go-completion.ps1
+          if (-not (Select-String -Path $env:TEMP\sc-go-completion.ps1 -Pattern 'Register-ArgumentCompleter')) { throw 'PowerShell completion was not generated' }
+          $env:PATH = "$PWD\dist;$env:PATH"
+          sc-go.exe --help | Out-Null
+          sc-go.exe --version | Out-Null
+  release-build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Build standalone binary
+        working-directory: go
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          name="sc-go-${GOOS}-${GOARCH}"
+          if [ "$GOOS" = windows ]; then name="${name}.exe"; fi
+          go build -trimpath -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=${VERSION}" -o "dist/${name}" ./cmd/sc
+          sha256sum "dist/${name}" > "dist/${name}.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sc-go-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: go/dist/*
