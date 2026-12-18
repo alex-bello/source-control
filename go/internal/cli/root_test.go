@@ -119,12 +119,33 @@ func TestNewRootCommandCarriesInvocationRedactor(t *testing.T) {
 	}
 }
 
+func TestPullRequestCommandsAreRegistered(t *testing.T) {
+	cmd := NewRootCommand(core.NewRedactor())
+	for _, name := range []string{"list", "view", "comments", "edit", "diff", "checks", "create", "comment", "ready", "checkout"} {
+		found, _, err := cmd.Find([]string{"pr", name})
+		if err != nil || found == nil || found.Name() != name {
+			t.Fatalf("pr %s not registered: command=%v err=%v", name, found, err)
+		}
+	}
+}
+
+func TestPullRequestNumberValidationPrecedesAuthentication(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Execute([]string{"pr", "view", "0", "--provider", "github", "--repo", "owner/repo"}, &stdout, &stderr)
+	if code != core.ExitUsage {
+		t.Fatalf("exit=%d, want usage %d; stderr=%s", code, core.ExitUsage, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "must be positive") {
+		t.Fatalf("unexpected diagnostic: %q", stderr.String())
+	}
+}
+
 func TestCapabilitiesCommandReportsProviderSupport(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := Execute([]string{"capabilities", "--provider", "github"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("Execute exit = %d; stderr=%s", code, stderr.String())
 	}
-	for _, want := range []string{`"provider":"github"`, `"repository":true`, `"auth":true`, `"labels":true`} {
+	for _, want := range []string{`"provider":"github"`, `"repository":true`, `"auth":true`, `"labels":true`, `"issues":true`, `"pulls":true`} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("capabilities output %q missing %q", stdout.String(), want)
 		}

@@ -50,6 +50,7 @@ func NewRootCommandWithStore(redactor *core.Redactor, store core.CredentialStore
 	cmd.SetContext(context.WithValue(context.Background(), redactorContextKey{}, redactor))
 	addProviderCommands(cmd, redactor, store)
 	addIssueCommands(cmd, redactor, store)
+	addPullRequestCommands(cmd, redactor, store)
 	return cmd
 }
 
@@ -60,7 +61,7 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 		if err != nil {
 			return err
 		}
-		caps := core.CapabilitySet{Repository: true, Auth: true, Labels: true}
+		caps := core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true}
 		return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "capabilities": caps})
 	}}
 	capabilities.Flags().StringVar(&capabilityProvider, "provider", "", "github or forgejo")
@@ -196,6 +197,7 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 	_ = deleteCmd.MarkFlagRequired("name")
 	labels.AddCommand(list, create, deleteCmd)
 	root.AddCommand(labels)
+	addPullRequestCommands(root, redactor, store)
 }
 
 func labelCommand(name string, provider, host, repo *string, store core.CredentialStore, redactor *core.Redactor) *cobra.Command {

@@ -44,7 +44,7 @@ func (p *GitHub) Identity() core.ProviderIdentity {
 	return core.ProviderIdentity{ID: core.ProviderGitHub, Host: p.host}
 }
 func (p *GitHub) Capabilities(context.Context) (core.CapabilitySet, error) {
-	return core.CapabilitySet{Repository: true, Auth: true, Labels: true}, nil
+	return core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true}, nil
 }
 func (p *GitHub) ValidateToken(ctx context.Context) (string, error) {
 	u, _, err := p.client.Users.Get(ctx, "")
@@ -95,6 +95,7 @@ func (p *GitHub) DeleteLabel(ctx context.Context, owner, repo, name string) erro
 
 type Forgejo struct {
 	host   string
+	token  string
 	client *forgejo.Client
 }
 
@@ -107,7 +108,7 @@ func NewForgejo(host, token string) (*Forgejo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configure Forgejo client: %w", err)
 	}
-	return &Forgejo{host: host, client: c}, nil
+	return &Forgejo{host: host, token: token, client: c}, nil
 }
 
 // ValidateProviderHost rejects ambiguous host values and cleartext remote API
@@ -147,7 +148,7 @@ func (p *Forgejo) Identity() core.ProviderIdentity {
 	return core.ProviderIdentity{ID: core.ProviderForgejo, Host: p.host}
 }
 func (p *Forgejo) Capabilities(context.Context) (core.CapabilitySet, error) {
-	return core.CapabilitySet{Repository: true, Auth: true, Labels: true}, nil
+	return core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true}, nil
 }
 func (p *Forgejo) ValidateToken(context.Context) (string, error) {
 	u, _, err := p.client.GetMyUserInfo()
