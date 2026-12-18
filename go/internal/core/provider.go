@@ -52,6 +52,53 @@ type Label struct {
 	Description string `json:"description"`
 }
 
+type Issue struct {
+	Number    int64    `json:"number"`
+	Title     string   `json:"title"`
+	Body      string   `json:"body"`
+	State     string   `json:"state"`
+	Author    string   `json:"author"`
+	URL       string   `json:"url"`
+	Labels    []string `json:"labels"`
+	CreatedAt string   `json:"createdAt"`
+	UpdatedAt string   `json:"updatedAt"`
+}
+
+type IssueComment struct {
+	ID        int64  `json:"id"`
+	Body      string `json:"body"`
+	Author    string `json:"author"`
+	URL       string `json:"url"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+type IssueFilter struct {
+	State string
+	Limit int
+	Page  int
+}
+
+type IssueInput struct {
+	Title    string
+	Body     string
+	Labels   []string
+	HasTitle bool
+	HasBody  bool
+}
+
+type IssueOperationsV1 interface {
+	ListIssues(context.Context, string, string, IssueFilter) ([]Issue, error)
+	GetIssue(context.Context, string, string, int64) (Issue, error)
+	CreateIssue(context.Context, string, string, IssueInput) (Issue, error)
+	EditIssue(context.Context, string, string, int64, IssueInput) (Issue, error)
+	SetIssueState(context.Context, string, string, int64, string) (Issue, error)
+	ListIssueComments(context.Context, string, string, int64, IssueFilter) ([]IssueComment, error)
+	CreateIssueComment(context.Context, string, string, int64, string) (IssueComment, error)
+	AddIssueLabel(context.Context, string, string, int64, string) error
+	RemoveIssueLabel(context.Context, string, string, int64, string) error
+}
+
 // OperationsV1 is implemented by each registered provider adapter.
 type OperationsV1 interface {
 	ProviderV1

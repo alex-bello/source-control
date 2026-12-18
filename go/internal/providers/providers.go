@@ -62,6 +62,7 @@ func (p *GitHub) GetRepository(ctx context.Context, owner, repo string) (core.Re
 }
 func (p *GitHub) ListLabels(ctx context.Context, owner, repo string) ([]core.Label, error) {
 	out := make([]core.Label, 0)
+	pagesRead := 0
 	for page := 1; ; page++ {
 		rows, response, err := p.client.Issues.ListLabels(ctx, owner, repo, &gh.ListOptions{Page: page, PerPage: 100})
 		if err != nil {
@@ -70,8 +71,12 @@ func (p *GitHub) ListLabels(ctx context.Context, owner, repo string) ([]core.Lab
 		for _, r := range rows {
 			out = append(out, core.Label{ID: fmt.Sprint(r.GetID()), Name: r.GetName(), Color: r.GetColor(), Description: r.GetDescription()})
 		}
+		pagesRead++
 		if response.NextPage == 0 {
 			break
+		}
+		if err := checkPaginationLimit(pagesRead, true); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
@@ -160,6 +165,7 @@ func (p *Forgejo) GetRepository(_ context.Context, owner, repo string) (core.Rep
 }
 func (p *Forgejo) ListLabels(_ context.Context, owner, repo string) ([]core.Label, error) {
 	out := make([]core.Label, 0)
+	pagesRead := 0
 	for page := 1; ; page++ {
 		rows, response, err := p.client.ListRepoLabels(owner, repo, forgejo.ListLabelsOptions{ListOptions: forgejo.ListOptions{Page: page, PageSize: 50}})
 		if err != nil {
@@ -168,8 +174,13 @@ func (p *Forgejo) ListLabels(_ context.Context, owner, repo string) ([]core.Labe
 		for _, r := range rows {
 			out = append(out, core.Label{ID: fmt.Sprint(r.ID), Name: r.Name, Color: r.Color, Description: r.Description})
 		}
-		if response == nil || response.NextPage == 0 {
+		pagesRead++
+		hasNextPage := response != nil && response.NextPage != 0
+		if !hasNextPage {
 			break
+		}
+		if err := checkPaginationLimit(pagesRead, hasNextPage); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil

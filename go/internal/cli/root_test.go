@@ -89,6 +89,28 @@ func TestUnexpectedArgumentsReturnUsageDiagnostic(t *testing.T) {
 	}
 }
 
+func TestIssueCommandsAreRegisteredAndRedactionGuardRunsBeforeProviderAccess(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := Execute([]string{"issue", "--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("issue help exit = %d; stderr=%s", code, stderr.String())
+	}
+	for _, name := range []string{"list", "view", "comments", "create", "edit", "remove-label", "close", "comment"} {
+		if !strings.Contains(stdout.String(), name) {
+			t.Errorf("issue help missing %q", name)
+		}
+	}
+	body := filepath.Join(t.TempDir(), "body.md")
+	if err := os.WriteFile(body, []byte("keep [redacted]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code := Execute([]string{"issue", "comment", "1", "--repo", "owner/repo", "--provider", "github", "--body-file", body}, &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "redaction marker") {
+		t.Fatalf("redaction guard exit=%d stderr=%q", code, stderr.String())
+	}
+}
+
 func TestNewRootCommandCarriesInvocationRedactor(t *testing.T) {
 	redactor := core.NewRedactor()
 	cmd := NewRootCommand(redactor)

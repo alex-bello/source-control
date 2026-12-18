@@ -49,6 +49,7 @@ func NewRootCommandWithStore(redactor *core.Redactor, store core.CredentialStore
 	cmd.SetVersionTemplate("{{.Name}} version {{.Version}}\n")
 	cmd.SetContext(context.WithValue(context.Background(), redactorContextKey{}, redactor))
 	addProviderCommands(cmd, redactor, store)
+	addIssueCommands(cmd, redactor, store)
 	return cmd
 }
 
