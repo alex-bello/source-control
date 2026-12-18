@@ -2,12 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"git.dageniusal.top/operator/source-control/go/internal/core"
+	"git.dageniusal.top/operator/source-control/go/internal/providers"
 )
 
 func TestHelpAndVersionDoNotLaunchNativeTools(t *testing.T) {
@@ -91,4 +95,177 @@ func TestNewRootCommandCarriesInvocationRedactor(t *testing.T) {
 	if got := invocationRedactor(cmd.Context()); got != redactor {
 		t.Fatalf("invocationRedactor() = %p, want %p", got, redactor)
 	}
+}
+
+func TestCapabilitiesCommandReportsProviderSupport(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := Execute([]string{"capabilities", "--provider", "github"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Execute exit = %d; stderr=%s", code, stderr.String())
+	}
+	for _, want := range []string{`"provider":"github"`, `"repository":true`, `"auth":true`, `"labels":true`} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("capabilities output %q missing %q", stdout.String(), want)
+		}
+	}
+}
+
+func TestCredentialUsesEnvironmentBeforeHostScopedKeyring(t *testing.T) {
+	store := &fakeCredentialStore{values: map[string]string{}}
+	ctx := t.Context()
+	key := providers.CredentialKey(core.ProviderGitHub, "https://github.com")
+	store.values[key] = "stored-token"
+	t.Setenv("GITHUB_TOKEN", "environment-token")
+	t.Setenv("GH_TOKEN", "")
+	token, source, err := credential(ctx, core.ProviderGitHub, "https://github.com", store)
+	if err != nil || token != "environment-token" || source != "environment" {
+		t.Fatalf("credential = %q, %q, %v", token, source, err)
+	}
+	t.Setenv("GITHUB_TOKEN", "")
+	token, source, err = credential(ctx, core.ProviderGitHub, "https://github.com", store)
+	if err != nil || token != "stored-token" || source != "keyring" {
+		t.Fatalf("credential = %q, %q, %v", token, source, err)
+	}
+	token, _, err = credential(ctx, core.ProviderGitHub, "https://enterprise.example", store)
+	if err != nil || token != "" {
+		t.Fatalf("host-scoped credential = %q, %v", token, err)
+	}
+}
+
+func TestAuthLoginStatusLogoutUsesHostScopedKeyring(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer secret-login-token" {
+			t.Errorf("authorization header missing")
+		}
+		if r.URL.Path != "/api/v3/user" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"login":"alice"}`))
+	}))
+	defer server.Close()
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GH_TOKEN", "")
+	var stdout, stderr bytes.Buffer
+	store := &fakeCredentialStore{values: map[string]string{}}
+	cmd := NewRootCommandWithStore(core.NewRedactor(), store)
+	cmd.SetArgs([]string{"auth", "login", "--provider", "github", "--host", server.URL})
+	cmd.SetIn(strings.NewReader("secret-login-token\n"))
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("login: %v; stderr=%s", err, stderr.String())
+	}
+	if strings.Contains(stdout.String(), "secret-login-token") || !strings.Contains(stdout.String(), `"account":"alice"`) {
+		t.Fatalf("login output leaked token or missed account: %q", stdout.String())
+	}
+	key := providers.CredentialKey(core.ProviderGitHub, server.URL)
+	if token := store.values[key]; token != "secret-login-token" {
+		t.Fatalf("stored credential = %q", token)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	cmd = NewRootCommandWithStore(core.NewRedactor(), store)
+	cmd.SetArgs([]string{"auth", "status", "--provider", "github", "--host", server.URL})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("status: %v; stderr=%s", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"authenticated":true`) || !strings.Contains(stdout.String(), `"credential_source":"keyring"`) {
+		t.Fatalf("status output missing auth state/source: %q", stdout.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	cmd = NewRootCommandWithStore(core.NewRedactor(), store)
+	cmd.SetArgs([]string{"auth", "logout", "--provider", "github", "--host", server.URL})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("logout: %v; stderr=%s", err, stderr.String())
+	}
+	if token := store.values[key]; token != "" {
+		t.Fatalf("credential after logout = %q", token)
+	}
+}
+
+func TestAuthLogoutReportsEnvironmentCredentialStillActive(t *testing.T) {
+	for _, token := range []string{"github_pat_valid_looking_sentinel", "invalid-unvalidated-environment-sentinel"} {
+		t.Run(token, func(t *testing.T) {
+			store := &fakeCredentialStore{values: map[string]string{}}
+			t.Setenv("GITHUB_TOKEN", token)
+			t.Setenv("GH_TOKEN", "")
+			var stdout, stderr bytes.Buffer
+			cmd := NewRootCommandWithStore(core.NewRedactor(), store)
+			cmd.SetArgs([]string{"auth", "logout", "--provider", "github"})
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("logout: %v; stderr=%s", err, stderr.String())
+			}
+			for _, want := range []string{`"environment_credential_remains":true`, `"credential_source":"environment"`, `"authentication_validity":"unknown"`} {
+				if !strings.Contains(stdout.String(), want) {
+					t.Errorf("logout output %q missing %q", stdout.String(), want)
+				}
+			}
+			if strings.Contains(stdout.String(), `"authenticated":true`) || strings.Contains(stdout.String(), token) {
+				t.Fatalf("logout output claimed authentication or exposed token: %q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestAuthLogoutReportsUnauthenticatedWhenNoEnvironmentCredentialRemains(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GH_TOKEN", "")
+	var stdout, stderr bytes.Buffer
+	cmd := NewRootCommandWithStore(core.NewRedactor(), &fakeCredentialStore{values: map[string]string{}})
+	cmd.SetArgs([]string{"auth", "logout", "--provider", "github"})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("logout: %v; stderr=%s", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"authenticated":false`) || !strings.Contains(stdout.String(), `"environment_credential_remains":false`) {
+		t.Fatalf("logout output = %q", stdout.String())
+	}
+}
+
+func TestCredentialStoreUnavailableFailsClosed(t *testing.T) {
+	store := &fakeCredentialStore{err: context.DeadlineExceeded}
+	var stdout, stderr bytes.Buffer
+	cmd := NewRootCommandWithStore(core.NewRedactor(), store)
+	cmd.SetArgs([]string{"auth", "status", "--provider", "github"})
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("status succeeded with unavailable credential store")
+	} else if !strings.Contains(err.Error(), "secure credential storage is unavailable") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+type fakeCredentialStore struct {
+	values map[string]string
+	err    error
+}
+
+func (s *fakeCredentialStore) Get(_ context.Context, key string) (string, error) {
+	if s.err != nil {
+		return "", s.err
+	}
+	return s.values[key], nil
+}
+func (s *fakeCredentialStore) Set(_ context.Context, key, value string) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.values[key] = value
+	return nil
+}
+func (s *fakeCredentialStore) Delete(_ context.Context, key string) error {
+	if s.err != nil {
+		return s.err
+	}
+	delete(s.values, key)
+	return nil
 }

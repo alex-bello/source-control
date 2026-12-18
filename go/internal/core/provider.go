@@ -38,3 +38,26 @@ type CredentialStore interface {
 	Set(context.Context, string, string) error
 	Delete(context.Context, string) error
 }
+
+type Repository struct {
+	FullName string `json:"full_name"`
+	URL      string `json:"url"`
+	Private  bool   `json:"private"`
+}
+
+type Label struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Color       string `json:"color"`
+	Description string `json:"description"`
+}
+
+// OperationsV1 is implemented by each registered provider adapter.
+type OperationsV1 interface {
+	ProviderV1
+	ValidateToken(context.Context) (string, error)
+	GetRepository(context.Context, string, string) (Repository, error)
+	ListLabels(context.Context, string, string) ([]Label, error)
+	CreateLabel(context.Context, string, string, Label) (Label, error)
+	DeleteLabel(context.Context, string, string, string) error
+}
