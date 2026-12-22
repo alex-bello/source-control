@@ -71,6 +71,13 @@ and requests inside the adapter. The adapters translate those results into
 the shared provider contract, keeping the CLI and normalized output common
 across GitHub and Forgejo.
 
+Provider auto-detection recognizes `github.com` directly. For other remote
+hosts, it makes a short, unauthenticated request to `/api/v1/version` and
+accepts Forgejo only when the response contains a non-empty version. Unknown
+hosts and failed probes stop with guidance to pass `--provider forgejo` for a
+known Forgejo instance. Explicit `--provider github` or `--provider forgejo`
+skips detection and supports custom deployments.
+
 On macOS credentials use Keychain; on Windows they use Windows Credential
 Manager; on Linux they use Secret Service when available. The CLI does not
 fall back to plaintext files. Headless environments can supply

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"git.dageniusal.top/operator/source-control/go/internal/core"
 	"git.dageniusal.top/operator/source-control/go/internal/providers"
+	"github.com/spf13/cobra"
 )
 
 func TestHelpAndVersionDoNotLaunchNativeTools(t *testing.T) {
@@ -76,6 +78,58 @@ func TestExitCodeMapsSharedErrors(t *testing.T) {
 	}
 	if got := ExitCode(nil); got != 0 {
 		t.Fatalf("ExitCode(nil) = %d, want 0", got)
+	}
+}
+
+func TestParseGitRemoteGitHubForms(t *testing.T) {
+	for _, remote := range []string{"https://github.com/acme/widget.git", "git@github.com:acme/widget.git", "ssh://git@github.com/acme/widget.git"} {
+		host, repo, ok := parseGitRemote(remote)
+		if !ok || host != "github.com" || strings.Trim(repo, "/") != "acme/widget.git" {
+			t.Errorf("parseGitRemote(%q) = %q, %q, %v", remote, host, repo, ok)
+		}
+	}
+}
+
+func TestForgejoVersionProbe(t *testing.T) {
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		redirect bool
+		want     bool
+	}{
+		{name: "valid", status: http.StatusOK, body: `{"version":"8.0.0"}`, want: true},
+		{name: "empty version", status: http.StatusOK, body: `{"version":""}`},
+		{name: "malformed", status: http.StatusOK, body: `{`},
+		{name: "unavailable", status: http.StatusServiceUnavailable, body: `{"version":"8.0.0"}`},
+		{name: "cross-host redirect", status: http.StatusFound, redirect: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/version" || r.Header.Get("Authorization") != "" {
+					t.Errorf("unexpected probe request: %s %s auth=%q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
+				}
+				if tc.redirect {
+					http.Redirect(w, r, "https://example.invalid/api/v1/version", http.StatusFound)
+					return
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer s.Close()
+			if got := isForgejoHost(context.Background(), s.URL); got != tc.want {
+				t.Fatalf("isForgejoHost() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExplicitProviderBypassesRemoteDetection(t *testing.T) {
+	cmd := &cobra.Command{}
+	id, repo, err := detectProviderIdentity(cmd, "forgejo", "owner/repo", "")
+	if err != nil || id != core.ProviderForgejo || repo != "owner/repo" {
+		t.Fatalf("explicit provider = %q %q %v", id, repo, err)
 	}
 }
 

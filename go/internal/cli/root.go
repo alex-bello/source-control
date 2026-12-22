@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"sort"
 	"strings"
+	"time"
 
 	"git.dageniusal.top/operator/source-control/go/internal/core"
 	"git.dageniusal.top/operator/source-control/go/internal/providers"
@@ -331,7 +334,46 @@ func detectProviderIdentity(cmd *cobra.Command, selectedProvider, selectedRepo, 
 	if strings.EqualFold(host, "github.com") {
 		return core.ProviderGitHub, repository, nil
 	}
+	apiHost := "https://" + host
+	if err := providers.ValidateProviderHost(apiHost); err != nil {
+		return "", "", core.NewError(core.ErrorDetection, "provider could not be detected from Git remote %q; pass --provider forgejo for a known Forgejo host", remoteName)
+	}
+	if !isForgejoHost(cmd.Context(), apiHost) {
+		return "", "", core.NewError(core.ErrorDetection, "provider could not be detected from Git remote %q; pass --provider forgejo for a known Forgejo host", remoteName)
+	}
 	return core.ProviderForgejo, repository, nil
+}
+
+func isForgejoHost(ctx context.Context, host string) bool {
+	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	u, err := url.Parse(strings.TrimRight(host, "/") + "/api/v1/version")
+	if err != nil {
+		return false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var body struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body); err != nil {
+		return false
+	}
+	return strings.TrimSpace(body.Version) != ""
 }
 
 func labelCommand(name string, provider, host, repo *string, store core.CredentialStore, redactor *core.Redactor) *cobra.Command {

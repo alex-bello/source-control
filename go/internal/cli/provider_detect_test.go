@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -13,7 +14,7 @@ func TestProviderCommandDetectsProviderAndRepositoryFromOrigin(t *testing.T) {
 		name, remote, provider string
 	}{
 		{name: "GitHub HTTPS", remote: "https://github.com/acme/widget.git", provider: "github"},
-		{name: "Forgejo SSH", remote: "git@forge.example:acme/widget.git", provider: "forgejo"},
+		{name: "unknown SSH host", remote: "git@forge.example:acme/widget.git", provider: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			workdir := t.TempDir()
@@ -22,7 +23,14 @@ func TestProviderCommandDetectsProviderAndRepositoryFromOrigin(t *testing.T) {
 			t.Chdir(workdir)
 
 			var stdout, stderr bytes.Buffer
-			if code := Execute([]string{"provider"}, &stdout, &stderr); code != 0 {
+			code := Execute([]string{"provider"}, &stdout, &stderr)
+			if tc.provider == "" {
+				if code != 3 || !strings.Contains(stderr.String(), "--provider forgejo") {
+					t.Fatalf("unknown host exit=%d stderr=%q", code, stderr.String())
+				}
+				return
+			}
+			if code != 0 {
 				t.Fatalf("provider exit=%d stderr=%q", code, stderr.String())
 			}
 			var result struct {
