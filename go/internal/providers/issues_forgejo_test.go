@@ -113,6 +113,10 @@ func TestForgejoIssueAuthMalformedAndWriteVerification(t *testing.T) {
 			_, _ = w.Write([]byte("not-json"))
 			return
 		}
+		if strings.Contains(r.URL.Path, "/orgs/") && strings.HasSuffix(r.URL.Path, "/labels") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/labels") {
 			if r.Method == http.MethodGet {
 				if !strings.Contains(r.URL.Path, "/issues/") || labelPresent {

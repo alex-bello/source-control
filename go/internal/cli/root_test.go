@@ -165,6 +165,40 @@ func TestIssueCommandsAreRegisteredAndRedactionGuardRunsBeforeProviderAccess(t *
 	}
 }
 
+func TestLabelListRejectsInvalidScopeBeforeProviderAccess(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Execute([]string{"label", "list", "--provider", "github", "--host", "https://127.0.0.1:1", "--repo", "owner/repo", "--scope", "invalid"}, &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "--scope must be repo, org, or all") {
+		t.Fatalf("invalid scope exit=%d stderr=%q", code, stderr.String())
+	}
+}
+
+func TestIssueEditPreflightsAmbiguousLabelBeforeBodyWrite(t *testing.T) {
+	var writes int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/labels") {
+			writes++
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":1,"node_id":"LA_one","name":"bug"},{"id":2,"node_id":"LA_two","name":"bug"}]`))
+	}))
+	defer server.Close()
+	t.Setenv("GITHUB_TOKEN", "fixture-token")
+	bodyFile := filepath.Join(t.TempDir(), "body.md")
+	if err := os.WriteFile(bodyFile, []byte("replacement body"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := Execute([]string{"issue", "edit", "7", "--body-file", bodyFile, "--add-label", "bug", "--provider", "github", "--host", server.URL, "--repo", "owner/repo"}, &stdout, &stderr)
+	if code != 8 || !strings.Contains(stderr.String(), "ambiguous") {
+		t.Fatalf("ambiguous label exit=%d stderr=%q", code, stderr.String())
+	}
+	if writes != 0 {
+		t.Fatalf("preflight made %d issue writes", writes)
+	}
+}
+
 func TestNewRootCommandCarriesInvocationRedactor(t *testing.T) {
 	redactor := core.NewRedactor()
 	cmd := NewRootCommand(redactor)

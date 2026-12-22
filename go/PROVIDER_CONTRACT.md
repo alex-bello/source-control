@@ -48,7 +48,7 @@ its Go type or command envelope makes that explicit.
 | `ProviderIdentity` | `id` provider ID; `host` configured API host; optional `account`. |
 | `CapabilitySet` | `repository`, `auth`, `labels`, `issues`, and `pulls` booleans. These are broad groups, not per-operation support flags. |
 | `Repository` | `full_name`, `url`, `private`. |
-| `Label` | `id`, `name`, `color`, `description`. `id` is a string so native provider IDs can be represented. |
+| `Label` | `id`, `name`, `color`, `description`, and optional `scope` (`repository` or `organization` for scoped lists). `id` is a string so native provider IDs can be represented. |
 | `Issue` | `number` (int64), `title`, `body`, `state`, `author`, `url`, `labels` (names), `createdAt`, `updatedAt`. |
 | `IssueComment` | `id` (int64), `body`, `author`, `url`, `createdAt`, `updatedAt`. |
 | `PullRequest` | `number`, `title`, `body`, `state`, `author`, `url`, `labels` (names), `createdAt`, `updatedAt`, `base`, `head`, `draft`, `mergeable`. `draft` and `mergeable` are `*bool` and can be JSON `null` when unknown. |
@@ -90,6 +90,7 @@ objects.
 | `ValidateToken(ctx) (string, error)` | Context | Authenticated account/login name. |
 | `GetRepository(ctx, owner, repo) (Repository, error)` | Repository identity | Normalized repository name, URL, and privacy boolean. |
 | `ListLabels(ctx, owner, repo) ([]Label, error)` | Repository identity | All repository labels, paginated by current adapters. |
+| `ListScopedLabels(ctx, owner, repo, scope) ([]Label, error)` | Scope is `repo`, `org`, or `all` | Selected labels with `scope` set to `repository` or `organization`; `all` returns repository labels first. GitHub organization scope is empty. Forgejo treats a not-found organization label collection as empty and propagates other failures. |
 | `CreateLabel(ctx, owner, repo, label) (Label, error)` | Repository identity and `Label` (adapter uses name, color, description) | Created normalized label. |
 | `DeleteLabel(ctx, owner, repo, name) error` | Repository identity and label name | `nil` on provider success; otherwise an error. |
 
@@ -99,13 +100,13 @@ objects.
 | --- | --- | --- |
 | `ListIssues(ctx, owner, repo, filter) ([]Issue, error)` | `IssueFilter` | All matching normalized issues after adapter pagination. Pull requests returned by provider issue endpoints are excluded. |
 | `GetIssue(ctx, owner, repo, number) (Issue, error)` | Positive int64 issue number | One normalized issue. |
-| `CreateIssue(ctx, owner, repo, input) (Issue, error)` | `IssueInput`; CLI supplies title, body, and labels | Created normalized issue. |
+| `CreateIssue(ctx, owner, repo, input) (Issue, error)` | `IssueInput`; CLI supplies title, body, and labels | Created normalized issue. Adapters resolve every requested label name against complete assignable repository and organization labels before writing, reject missing or ambiguous names, and verify requested labels on the created issue. |
 | `EditIssue(ctx, owner, repo, number, input) (Issue, error)` | Issue number and `IssueInput`; `HasTitle`/`HasBody` identify requested fields | Updated normalized issue. |
 | `SetIssueState(ctx, owner, repo, number, state) (Issue, error)` | Issue number and state string | Updated normalized issue. CLI currently calls this with `closed` for `issue close`; the interface does not define allowed values. |
 | `ListIssueComments(ctx, owner, repo, number, filter) ([]IssueComment, error)` | Issue number and `IssueFilter` | Normalized comments, paginated by adapter. |
 | `CreateIssueComment(ctx, owner, repo, number, body) (IssueComment, error)` | Issue number and comment body | Created normalized comment. |
-| `AddIssueLabel(ctx, owner, repo, number, label) error` | Issue number and label string | `nil` after the adapter reports and verifies attachment. Current adapters accept name or native ID during resolution. |
-| `RemoveIssueLabel(ctx, owner, repo, number, label) error` | Issue number and label string/ID | `nil` after removal is verified. |
+| `AddIssueLabel(ctx, owner, repo, number, label) error` | Issue number and label string | `nil` only after unique resolution across complete assignable label inventories and read-back confirms exactly the requested label was added without changing unrelated labels. |
+| `RemoveIssueLabel(ctx, owner, repo, number, label) error` | Issue number and label string/ID | `nil` only after read-back confirms exactly the requested label was removed and unrelated labels remain unchanged. |
 
 The CLI's `issue list` accepts `open`, `closed`, or `all`, passes a page size
 of 100, and filters requested labels locally using “any requested label”
@@ -142,7 +143,7 @@ exit code.
 | `auth status --provider ID [--host HOST]` | `ValidateToken` when a credential is found. | `provider`, `host`, `account`, `authenticated`, and `credential_source`; without a credential, `authenticated:false`. |
 | `auth logout --provider ID [--host HOST]` | None for provider APIs; CLI deletes from `CredentialStore` and reports any environment credential that remains. | `provider`, `host`, and either `authenticated:false` or `environment_credential_remains:true`, `credential_source`, and `authentication_validity:"unknown"`. |
 | `repo view --repo OWNER/NAME` | `GetRepository` | `provider`, `operation:"repo.view"`, `repository`, `data: Repository`. |
-| `label list --repo OWNER/NAME` | `ListLabels` | `provider`, `operation:"label.list"`, `repository`, `data: Label[]`. |
+| `label list --repo OWNER/NAME [--scope repo\|org\|all]` | `ListScopedLabels` | `provider`, `operation:"label.list"`, `repository`, `data: Label[]`; scope defaults to `all`. |
 | `label create --name NAME [--color HEX] [--description TEXT]` | `CreateLabel` | `provider`, `operation:"label.create"`, `repository`, `data: Label`. |
 | `label delete --name NAME` | `DeleteLabel` | `provider`, `operation:"label.delete"`, `repository`, `data:{name,success:true}`. |
 | `issue list [--state open\|closed\|all] [--label NAME...]` | `ListIssues` | `provider`, `operation:"issue.list"`, `repository`, `items: Issue[]`. |

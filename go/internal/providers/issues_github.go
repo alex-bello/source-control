@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"git.dageniusal.top/operator/source-control/go/internal/core"
@@ -52,11 +53,28 @@ func (p *GitHub) GetIssue(ctx context.Context, o, r string, n int64) (core.Issue
 }
 
 func (p *GitHub) CreateIssue(ctx context.Context, o, r string, in core.IssueInput) (core.Issue, error) {
-	v, _, err := p.client.Issues.Create(ctx, o, r, gh.CreateIssueRequest{Title: in.Title, Body: &in.Body, Labels: in.Labels})
+	resolved, err := p.resolveGitHubLabelNames(ctx, o, r, in.Labels)
+	if err != nil {
+		return core.Issue{}, err
+	}
+	v, _, err := p.client.Issues.Create(ctx, o, r, gh.CreateIssueRequest{Title: in.Title, Body: &in.Body, Labels: resolved})
 	if err != nil {
 		return core.Issue{}, safeError(err)
 	}
-	return ghIssue(v), nil
+	created := ghIssue(v)
+	if len(in.Labels) > 0 {
+		readback, e := p.GetIssue(ctx, o, r, created.Number)
+		if e != nil {
+			return core.Issue{}, safeError(e)
+		}
+		created = readback
+	}
+	for _, name := range in.Labels {
+		if !containsString(created.Labels, name) {
+			return core.Issue{}, fmt.Errorf("created issue labels could not be verified")
+		}
+	}
+	return created, nil
 }
 
 func (p *GitHub) EditIssue(ctx context.Context, o, r string, n int64, in core.IssueInput) (core.Issue, error) {
@@ -124,50 +142,47 @@ func (p *GitHub) CreateIssueComment(ctx context.Context, o, r string, n int64, b
 }
 
 func (p *GitHub) AddIssueLabel(ctx context.Context, o, r string, n int64, label string) error {
-	labels := []*gh.Label{}
-	pagesRead := 0
-	for page := 1; ; page++ {
-		rows, resp, e := p.client.Issues.ListLabels(ctx, o, r, &gh.ListOptions{PerPage: 100, Page: page})
-		if e != nil {
-			return safeError(e)
-		}
-		labels = append(labels, rows...)
-		pagesRead++
-		if resp.NextPage == 0 {
-			break
-		}
-		if err := checkPaginationLimit(pagesRead, true); err != nil {
-			return err
-		}
+	names, err := p.resolveGitHubLabelNames(ctx, o, r, []string{label})
+	if err != nil {
+		return err
 	}
-	name := ""
-	for _, l := range labels {
-		if label == l.GetName() || label == fmt.Sprint(l.GetID()) {
-			name = l.GetName()
-			break
-		}
+	name := names[0]
+	beforeRows, err := p.allIssueLabels(ctx, o, r, n)
+	if err != nil {
+		return err
 	}
-	if name == "" {
-		return fmt.Errorf("label not found")
+	before := map[string]bool{}
+	for _, row := range beforeRows {
+		before[row.GetNodeID()] = true
 	}
-	_, _, err := p.client.Issues.AddLabelsToIssue(ctx, o, r, int(n), []string{name})
+	_, _, err = p.client.Issues.AddLabelsToIssue(ctx, o, r, int(n), []string{name})
 	if err != nil {
 		return safeError(err)
 	}
-	assigned, _, err := p.client.Issues.ListLabelsByIssue(ctx, o, r, int(n), nil)
+	assigned, err := p.allIssueLabels(ctx, o, r, n)
 	if err != nil {
 		return safeError(err)
 	}
+	after := map[string]bool{}
 	for _, l := range assigned {
-		if l.GetName() == name {
-			return nil
+		after[l.GetNodeID()] = true
+	}
+	labelID := ""
+	all, _ := p.ListLabels(ctx, o, r)
+	for _, l := range all {
+		if l.Name == name {
+			labelID = l.ID
 		}
 	}
-	return fmt.Errorf("label addition could not be verified")
+	if labelID == "" || !after[labelID] {
+		return fmt.Errorf("label addition could not be verified")
+	}
+	before[labelID] = true
+	return sameLabelSet(before, after)
 }
 
 func (p *GitHub) RemoveIssueLabel(ctx context.Context, o, r string, n int64, id string) error {
-	labels, _, err := p.client.Issues.ListLabelsByIssue(ctx, o, r, int(n), nil)
+	labels, err := p.allIssueLabels(ctx, o, r, n)
 	if err != nil {
 		return safeError(err)
 	}
@@ -177,19 +192,108 @@ func (p *GitHub) RemoveIssueLabel(ctx context.Context, o, r string, n int64, id 
 			if err != nil {
 				return safeError(err)
 			}
-			assigned, _, err := p.client.Issues.ListLabelsByIssue(ctx, o, r, int(n), nil)
+			assigned, err := p.allIssueLabels(ctx, o, r, n)
 			if err != nil {
 				return safeError(err)
 			}
-			for _, v := range assigned {
-				if v.GetName() == l.GetName() {
-					return fmt.Errorf("label removal could not be verified")
+			before := map[string]bool{}
+			for _, v := range labels {
+				if v.GetNodeID() != l.GetNodeID() {
+					before[v.GetNodeID()] = true
 				}
 			}
-			return nil
+			after := map[string]bool{}
+			for _, v := range assigned {
+				after[v.GetNodeID()] = true
+			}
+			return sameLabelSet(before, after)
 		}
 	}
 	return fmt.Errorf("label not found")
+}
+
+func (p *GitHub) resolveGitHubLabelNames(ctx context.Context, o, r string, names []string) ([]string, error) {
+	if len(names) == 0 {
+		return []string{}, nil
+	}
+	rows, err := p.ListScopedLabels(ctx, o, r, "all")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		matchedNames := map[string]bool{}
+		for _, row := range rows {
+			if row.Name == name || row.ID == name {
+				matchedNames[row.Name] = true
+			}
+		}
+		if _, numeric := strconv.ParseInt(name, 10, 64); numeric == nil {
+			for page := 1; ; page++ {
+				labels, response, err := p.client.Issues.ListLabels(ctx, o, r, &gh.ListOptions{PerPage: 100, Page: page})
+				if err != nil {
+					return nil, safeError(err)
+				}
+				for _, label := range labels {
+					if fmt.Sprint(label.GetID()) == name {
+						matchedNames[label.GetName()] = true
+					}
+				}
+				if response.NextPage == 0 {
+					break
+				}
+				if err := checkPaginationLimit(page, true); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if len(matchedNames) == 0 {
+			return nil, fmt.Errorf("label not found")
+		}
+		if len(matchedNames) != 1 {
+			return nil, fmt.Errorf("label name is ambiguous")
+		}
+		for match := range matchedNames {
+			out = append(out, match)
+		}
+	}
+	return out, nil
+}
+func (p *GitHub) allIssueLabels(ctx context.Context, o, r string, n int64) ([]*gh.Label, error) {
+	out := []*gh.Label{}
+	for page := 1; ; page++ {
+		rows, resp, err := p.client.Issues.ListLabelsByIssue(ctx, o, r, int(n), &gh.ListOptions{Page: page, PerPage: 100})
+		if err != nil {
+			return nil, safeError(err)
+		}
+		out = append(out, rows...)
+		if resp.NextPage == 0 {
+			break
+		}
+		if err := checkPaginationLimit(page, true); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+func sameLabelSet(a, b map[string]bool) error {
+	if len(a) != len(b) {
+		return fmt.Errorf("issue label mutation changed unrelated labels")
+	}
+	for k := range a {
+		if !b[k] {
+			return fmt.Errorf("issue label mutation could not be verified")
+		}
+	}
+	return nil
+}
+func containsString(rows []string, value string) bool {
+	for _, row := range rows {
+		if row == value {
+			return true
+		}
+	}
+	return false
 }
 
 func ghIssue(v *gh.Issue) core.Issue {

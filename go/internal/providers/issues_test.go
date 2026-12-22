@@ -82,17 +82,17 @@ func TestGitHubIssueMalformedAndLabelMutationVerification(t *testing.T) {
 			if strings.Contains(path, "/issues/") {
 				if r.Method == http.MethodPost {
 					labelPresent = true
-					_, _ = w.Write([]byte(`[{"id":4,"name":"bug"}]`))
+					_, _ = w.Write([]byte(`[{"id":4,"node_id":"LA_bug","name":"bug"}]`))
 					return
 				}
 				if labelPresent {
-					_, _ = w.Write([]byte(`[{"id":4,"name":"bug"}]`))
+					_, _ = w.Write([]byte(`[{"id":4,"node_id":"LA_bug","name":"bug"}]`))
 				} else {
 					_, _ = w.Write([]byte(`[]`))
 				}
 				return
 			}
-			_, _ = w.Write([]byte(`[{"id":4,"name":"bug"}]`))
+			_, _ = w.Write([]byte(`[{"id":4,"node_id":"LA_bug","name":"bug"}]`))
 			return
 		}
 		if strings.HasSuffix(path, "/labels/bug") && r.Method == http.MethodDelete {

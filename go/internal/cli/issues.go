@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -9,6 +10,35 @@ import (
 	"git.dageniusal.top/operator/source-control/go/internal/core"
 	"github.com/spf13/cobra"
 )
+
+type scopedLabelLister interface {
+	ListScopedLabels(context.Context, string, string, string) ([]core.Label, error)
+}
+
+func preflightIssueLabels(ctx context.Context, lister scopedLabelLister, owner, repo string, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	labels, err := lister.ListScopedLabels(ctx, owner, repo, "all")
+	if err != nil {
+		return fmt.Errorf("could not resolve assignable labels")
+	}
+	for _, name := range names {
+		matches := 0
+		for _, label := range labels {
+			if label.Name == name || label.ID == name {
+				matches++
+			}
+		}
+		if matches == 0 {
+			return fmt.Errorf("label %q was not found", name)
+		}
+		if matches > 1 {
+			return fmt.Errorf("label %q is ambiguous", name)
+		}
+	}
+	return nil
+}
 
 func addIssueCommands(root *cobra.Command, redactor *core.Redactor, store core.CredentialStore) {
 	var provider, host, repo, state, bodyFile string
@@ -143,13 +173,22 @@ func addIssueCommands(root *cobra.Command, redactor *core.Redactor, store core.C
 			return core.NewError(core.ErrorUsage, "refusing to write redaction marker")
 		}
 		return with(cmd, func(p core.IssueOperationsV1, id core.ProviderID, o, r string) error {
+			adds, _ := cmd.Flags().GetStringArray("add-label")
+			removes, _ := cmd.Flags().GetStringArray("remove-label")
+			if len(adds) > 0 {
+				lister, ok := any(p).(scopedLabelLister)
+				if !ok {
+					return core.NewError(core.ErrorUnsupported, "scoped label listing is unavailable")
+				}
+				if e := preflightIssueLabels(cmd.Context(), lister, o, r, adds); e != nil {
+					return core.NewError(core.ErrorNormalize, "%s", e.Error())
+				}
+			}
 			if bodyFile != "" {
 				if _, e := p.EditIssue(cmd.Context(), o, r, n, core.IssueInput{Body: string(b), HasBody: true}); e != nil {
 					return core.NewError(core.ErrorNative, "issue edit failed")
 				}
 			}
-			adds, _ := cmd.Flags().GetStringArray("add-label")
-			removes, _ := cmd.Flags().GetStringArray("remove-label")
 			for _, name := range adds {
 				if e := p.AddIssueLabel(cmd.Context(), o, r, n, name); e != nil {
 					return core.NewError(core.ErrorNative, "issue label addition failed")

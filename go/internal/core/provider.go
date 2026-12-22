@@ -53,6 +53,7 @@ type Label struct {
 	Name        string `json:"name"`
 	Color       string `json:"color"`
 	Description string `json:"description"`
+	Scope       string `json:"scope,omitempty"`
 }
 
 type Issue struct {
@@ -108,6 +109,7 @@ type OperationsV1 interface {
 	ValidateToken(context.Context) (string, error)
 	GetRepository(context.Context, string, string) (Repository, error)
 	ListLabels(context.Context, string, string) ([]Label, error)
+	ListScopedLabels(context.Context, string, string, string) ([]Label, error)
 	CreateLabel(context.Context, string, string, Label) (Label, error)
 	DeleteLabel(context.Context, string, string, string) error
 }

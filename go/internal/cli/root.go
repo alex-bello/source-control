@@ -377,9 +377,13 @@ func isForgejoHost(ctx context.Context, host string) bool {
 }
 
 func labelCommand(name string, provider, host, repo *string, store core.CredentialStore, redactor *core.Redactor) *cobra.Command {
+	scope := "all"
 	c := &cobra.Command{Use: name, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if scope != "repo" && scope != "org" && scope != "all" {
+			return core.NewError(core.ErrorUsage, "--scope must be repo, org, or all")
+		}
 		return withProvider(cmd, *provider, *host, *repo, store, redactor, func(p core.OperationsV1, id core.ProviderID, o, r string) error {
-			rows, err := p.ListLabels(cmd.Context(), o, r)
+			rows, err := p.ListScopedLabels(cmd.Context(), o, r, scope)
 			if err != nil {
 				return core.NewError(core.ErrorNative, "label list failed")
 			}
@@ -389,6 +393,7 @@ func labelCommand(name string, provider, host, repo *string, store core.Credenti
 	c.Flags().StringVar(provider, "provider", "", "github or forgejo")
 	c.Flags().StringVar(host, "host", "", "provider host")
 	c.Flags().StringVar(repo, "repo", "", "OWNER/NAME")
+	c.Flags().StringVar(&scope, "scope", "all", "repo, org, or all label scopes")
 	_ = c.MarkFlagRequired("repo")
 	return c
 }

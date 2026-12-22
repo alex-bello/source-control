@@ -88,6 +88,14 @@ operations; provider capability differences and unsupported operations are
 reported by the selected adapter. Git-native branch and worktree operations
 remain Git commands.
 
+`label list --repo OWNER/NAME` accepts `--scope repo|org|all` (default `all`).
+Repository labels are listed before organization labels. GitHub organization
+scope is empty; Forgejo organization scope uses the repository owner's
+organization labels and treats a missing organization label collection as
+empty. Issue creation and label additions resolve names against all assignable
+labels before writing. Label additions and removals verify the complete set of
+labels attached to the issue after the change.
+
 ## Migration and rollback
 
 The TypeScript implementation and installed `scripts/sc` entry point remain

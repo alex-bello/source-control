@@ -121,6 +121,45 @@ func (p *Forgejo) ListLabels(_ context.Context, owner, repo string) ([]core.Labe
 	return out, nil
 }
 
+func (p *Forgejo) ListScopedLabels(ctx context.Context, owner, repo, scope string) ([]core.Label, error) {
+	if scope != "repo" && scope != "org" && scope != "all" {
+		return nil, fmt.Errorf("invalid label scope")
+	}
+	out := []core.Label{}
+	if scope == "repo" || scope == "all" {
+		rows, err := p.ListLabels(ctx, owner, repo)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			row.Scope = "repository"
+			out = append(out, row)
+		}
+	}
+	if scope == "org" || scope == "all" {
+		for page := 1; ; page++ {
+			rows, response, err := p.client.ListOrgLabels(owner, forgejo.ListLabelsOptions{ListOptions: forgejo.ListOptions{Page: page, PageSize: 50}})
+			if err != nil {
+				if response != nil && response.Response != nil && response.StatusCode == http.StatusNotFound {
+					break
+				}
+				return nil, safeError(err)
+			}
+			for _, row := range rows {
+				out = append(out, core.Label{ID: fmt.Sprint(row.ID), Name: row.Name, Color: row.Color, Description: row.Description, Scope: "organization"})
+			}
+			hasNext := response != nil && response.NextPage != 0
+			if !hasNext {
+				break
+			}
+			if err := checkPaginationLimit(page, true); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
 func (p *Forgejo) CreateLabel(_ context.Context, owner, repo string, l core.Label) (core.Label, error) {
 	r, _, err := p.client.CreateLabel(owner, repo, forgejo.CreateLabelOption{Name: l.Name, Color: l.Color, Description: l.Description})
 	if err != nil {

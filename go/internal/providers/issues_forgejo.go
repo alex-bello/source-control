@@ -64,7 +64,20 @@ func (p *Forgejo) CreateIssue(_ context.Context, o, r string, in core.IssueInput
 	if err != nil {
 		return core.Issue{}, safeError(err)
 	}
-	return forgejoIssue(v), nil
+	created := forgejoIssue(v)
+	if len(in.Labels) > 0 {
+		readback, e := p.GetIssue(context.Background(), o, r, created.Number)
+		if e != nil {
+			return core.Issue{}, e
+		}
+		created = readback
+	}
+	for _, name := range in.Labels {
+		if !containsString(created.Labels, name) {
+			return core.Issue{}, fmt.Errorf("created issue labels could not be verified")
+		}
+	}
+	return created, nil
 }
 
 func (p *Forgejo) EditIssue(_ context.Context, o, r string, n int64, in core.IssueInput) (core.Issue, error) {
@@ -147,20 +160,28 @@ func (p *Forgejo) AddIssueLabel(_ context.Context, o, r string, n int64, label s
 	if err != nil {
 		return err
 	}
+	before, err := p.allForgejoIssueLabels(o, r, n)
+	if err != nil {
+		return safeError(err)
+	}
 	_, _, err = p.client.AddIssueLabels(o, r, n, forgejo.IssueLabelsOption{Labels: []int64{id}})
 	if err != nil {
 		return safeError(err)
 	}
-	assigned, _, err := p.client.GetIssueLabels(o, r, n, forgejo.ListLabelsOptions{ListOptions: forgejo.ListOptions{Page: 1, PageSize: 100}})
+	assigned, err := p.allForgejoIssueLabels(o, r, n)
 	if err != nil {
 		return safeError(err)
 	}
-	for _, v := range assigned {
-		if v.ID == id {
-			return nil
-		}
+	beforeSet := map[string]bool{}
+	for _, v := range before {
+		beforeSet[strconv.FormatInt(v.ID, 10)] = true
 	}
-	return fmt.Errorf("label addition could not be verified")
+	afterSet := map[string]bool{}
+	for _, v := range assigned {
+		afterSet[strconv.FormatInt(v.ID, 10)] = true
+	}
+	beforeSet[strconv.FormatInt(id, 10)] = true
+	return sameLabelSet(beforeSet, afterSet)
 }
 
 func (p *Forgejo) RemoveIssueLabel(_ context.Context, o, r string, n int64, label string) error {
@@ -171,36 +192,76 @@ func (p *Forgejo) RemoveIssueLabel(_ context.Context, o, r string, n int64, labe
 			return err
 		}
 	}
+	before, err := p.allForgejoIssueLabels(o, r, n)
+	if err != nil {
+		return safeError(err)
+	}
 	_, err = p.client.DeleteIssueLabel(o, r, n, id)
 	if err != nil {
 		return safeError(err)
 	}
-	assigned, _, err := p.client.GetIssueLabels(o, r, n, forgejo.ListLabelsOptions{ListOptions: forgejo.ListOptions{Page: 1, PageSize: 100}})
+	assigned, err := p.allForgejoIssueLabels(o, r, n)
 	if err != nil {
 		return safeError(err)
 	}
-	for _, v := range assigned {
-		if v.ID == id {
-			return fmt.Errorf("label removal could not be verified")
+	beforeSet := map[string]bool{}
+	for _, v := range before {
+		if v.ID != id {
+			beforeSet[strconv.FormatInt(v.ID, 10)] = true
 		}
 	}
-	return nil
+	afterSet := map[string]bool{}
+	for _, v := range assigned {
+		afterSet[strconv.FormatInt(v.ID, 10)] = true
+	}
+	return sameLabelSet(beforeSet, afterSet)
 }
 
 func (p *Forgejo) resolveForgejoLabel(o, r, label string) (int64, error) {
-	rows, err := p.ListLabels(context.Background(), o, r)
+	rows, err := p.ListScopedLabels(context.Background(), o, r, "all")
 	if err != nil {
 		return 0, err
 	}
+	match := ""
+	count := 0
 	for _, v := range rows {
 		if v.ID == label || v.Name == label {
-			return strconv.ParseInt(v.ID, 10, 64)
+			match = v.ID
+			count++
 		}
+	}
+	if count > 1 {
+		return 0, fmt.Errorf("label name is ambiguous")
+	}
+	if count == 1 {
+		return strconv.ParseInt(match, 10, 64)
 	}
 	return 0, fmt.Errorf("label not found")
 }
 
+func (p *Forgejo) allForgejoIssueLabels(o, r string, n int64) ([]*forgejo.Label, error) {
+	out := []*forgejo.Label{}
+	for page := 1; ; page++ {
+		rows, response, err := p.client.GetIssueLabels(o, r, n, forgejo.ListLabelsOptions{ListOptions: forgejo.ListOptions{Page: page, PageSize: 100}})
+		if err != nil {
+			return nil, safeError(err)
+		}
+		out = append(out, rows...)
+		hasNext := response != nil && response.NextPage != 0
+		if !hasNext {
+			break
+		}
+		if err := checkPaginationLimit(page, true); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (p *Forgejo) forgejoLabelIDs(o, r string, names []string) ([]int64, error) {
+	if len(names) == 0 {
+		return []int64{}, nil
+	}
 	ids := []int64{}
 	for _, name := range names {
 		id, e := p.resolveForgejoLabel(o, r, name)

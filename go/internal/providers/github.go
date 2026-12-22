@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"git.dageniusal.top/operator/source-control/go/internal/core"
@@ -89,6 +90,23 @@ func (p *GitHub) ListLabels(ctx context.Context, owner, repo string) ([]core.Lab
 		}
 	}
 	return out, nil
+}
+
+func (p *GitHub) ListScopedLabels(ctx context.Context, owner, repo, scope string) ([]core.Label, error) {
+	if scope != "repo" && scope != "org" && scope != "all" {
+		return nil, fmt.Errorf("invalid label scope")
+	}
+	if scope == "org" {
+		return []core.Label{}, nil
+	}
+	rows, err := p.ListLabels(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		rows[i].Scope = "repository"
+	}
+	return rows, nil
 }
 
 func (p *GitHub) CreateLabel(ctx context.Context, owner, repo string, l core.Label) (core.Label, error) {
