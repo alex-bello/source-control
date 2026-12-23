@@ -12,7 +12,10 @@ import (
 )
 
 // Pull methods preserve GitHub pagination and draft behavior while normalizing results for core.
-func (p *GitHub) ListPullRequests(ctx context.Context, owner, repo, state string) ([]core.PullRequest, error) {
+func (p *GitHub) ListPullRequests(ctx context.Context, owner, repo, state string, limit int) ([]core.PullRequest, error) {
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("limit must be between 1 and 100")
+	}
 	if state == "" {
 		state = "open"
 	}
@@ -25,6 +28,9 @@ func (p *GitHub) ListPullRequests(ctx context.Context, owner, repo, state string
 		}
 		for _, row := range rows {
 			out = append(out, normalizeGitHubPull(row))
+			if len(out) == limit {
+				return out, nil
+			}
 		}
 		pagesRead++
 		hasNextPage := resp != nil && resp.NextPage != 0

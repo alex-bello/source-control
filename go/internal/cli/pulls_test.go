@@ -149,7 +149,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 
 type fakePulls struct{}
 
-func (fakePulls) ListPullRequests(context.Context, string, string, string) ([]core.PullRequest, error) {
+func (fakePulls) ListPullRequests(context.Context, string, string, string, int) ([]core.PullRequest, error) {
 	return nil, nil
 }
 func (fakePulls) GetPullRequest(context.Context, string, string, int) (core.PullRequest, error) {

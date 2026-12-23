@@ -51,7 +51,7 @@ type PullRequestEdit struct {
 // PullRequestsV1 groups pull-request operations separately so providers can
 // expose only the operations they actually support.
 type PullRequestsV1 interface {
-	ListPullRequests(context.Context, string, string, string) ([]PullRequest, error)
+	ListPullRequests(context.Context, string, string, string, int) ([]PullRequest, error)
 	GetPullRequest(context.Context, string, string, int) (PullRequest, error)
 	EditPullRequest(context.Context, string, string, int, PullRequestEdit) (PullRequest, error)
 	CreatePullRequest(context.Context, string, string, PullRequestInput) (PullRequest, error)

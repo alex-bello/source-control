@@ -54,7 +54,7 @@ its Go type or command envelope makes that explicit.
 | `PullRequest` | `number`, `title`, `body`, `state`, `author`, `url`, `labels` (names), `createdAt`, `updatedAt`, `base`, `head`, `draft`, `mergeable`. `draft` and `mergeable` are `*bool` and can be JSON `null` when unknown. |
 | `PullRequestComment` | `id` (string), `author`, `body`, `url`, `created_at`, `updated_at`. |
 | `PullRequestCheck` | `name`, `state`, `url`, optional `workflow` (omitted when empty). |
-| `IssueFilter` | Internal inputs `State`, `Limit`, `Page`; there are no JSON tags. |
+| `IssueFilter` | Internal inputs `State`, `Limit`, `Page`, and any-of `Labels`; there are no JSON tags. `Limit` is the maximum returned result count. |
 | `IssueInput` | Internal inputs `Title`, `Body`, `Labels`, `HasTitle`, `HasBody`; the `Has*` fields distinguish an omitted edit field from an explicitly supplied empty value. |
 | `PullRequestInput` | `title`, `body`, `head`, `base`, `draft`, `labels`. |
 | `PullRequestEdit` | Internal inputs `Title` and optional `Body` pointer. |
@@ -91,6 +91,7 @@ objects.
 | `GetRepository(ctx, owner, repo) (Repository, error)` | Repository identity | Normalized repository name, URL, and privacy boolean. |
 | `ListLabels(ctx, owner, repo) ([]Label, error)` | Repository identity | All repository labels, paginated by current adapters. |
 | `ListScopedLabels(ctx, owner, repo, scope) ([]Label, error)` | Scope is `repo`, `org`, or `all` | Selected labels with `scope` set to `repository` or `organization`; `all` returns repository labels first. GitHub organization scope is empty. Forgejo treats a not-found organization label collection as empty and propagates other failures. |
+| `ListScopedLabelsLimited(ctx, owner, repo, scope, limit) ([]Label, error)` | Scope is `repo`, `org`, or `all`; limit is 1–100 | A result-limited user-facing list. The separate complete `ListScopedLabels` path remains available for mutation preflight. |
 | `CreateLabel(ctx, owner, repo, label) (Label, error)` | Repository identity and `Label` (adapter uses name, color, description) | Created normalized label. |
 | `DeleteLabel(ctx, owner, repo, name) error` | Repository identity and label name | `nil` on provider success; otherwise an error. |
 
@@ -108,9 +109,11 @@ objects.
 | `AddIssueLabel(ctx, owner, repo, number, label) error` | Issue number and label string | `nil` only after unique resolution across complete assignable label inventories and read-back confirms exactly the requested label was added without changing unrelated labels. |
 | `RemoveIssueLabel(ctx, owner, repo, number, label) error` | Issue number and label string/ID | `nil` only after read-back confirms exactly the requested label was removed and unrelated labels remain unchanged. |
 
-The CLI's `issue list` accepts `open`, `closed`, or `all`, passes a page size
-of 100, and filters requested labels locally using “any requested label”
-semantics. `issue comments` also passes a limit of 100. `issue edit` currently
+The CLI list commands `issue list`, `pr list`, and `label list` accept
+`--limit` from 1 through 100, defaulting to 30. This is a maximum result count,
+not a provider page size. Issue label filters keep “any requested label”
+semantics and are applied before the cap; adapters continue pagination until
+the cap is met or results are exhausted. `issue comments` passes a limit of 100. `issue edit` currently
 uses the interface to replace a body and apply label additions/removals; it
 does not expose title editing. `issue close` maps to `SetIssueState(...,
 "closed")`.
@@ -143,10 +146,10 @@ exit code.
 | `auth status --provider ID [--host HOST]` | `ValidateToken` when a credential is found. | `provider`, `host`, `account`, `authenticated`, and `credential_source`; without a credential, `authenticated:false`. |
 | `auth logout --provider ID [--host HOST]` | None for provider APIs; CLI deletes from `CredentialStore` and reports any environment credential that remains. | `provider`, `host`, and either `authenticated:false` or `environment_credential_remains:true`, `credential_source`, and `authentication_validity:"unknown"`. |
 | `repo view --repo OWNER/NAME` | `GetRepository` | `provider`, `operation:"repo.view"`, `repository`, `data: Repository`. |
-| `label list --repo OWNER/NAME [--scope repo\|org\|all]` | `ListScopedLabels` | `provider`, `operation:"label.list"`, `repository`, `data: Label[]`; scope defaults to `all`. |
+| `label list --repo OWNER/NAME [--scope repo\|org\|all] [--limit N]` | `ListScopedLabelsLimited` | `provider`, `operation:"label.list"`, `repository`, `items: Label[]`; scope defaults to `all`, limit defaults to 30 and has a maximum of 100. Mutation preflight still reads the full inventory. |
 | `label create --name NAME [--color HEX] [--description TEXT]` | `CreateLabel` | `provider`, `operation:"label.create"`, `repository`, `data: Label`. |
 | `label delete --name NAME` | `DeleteLabel` | `provider`, `operation:"label.delete"`, `repository`, `data:{name,success:true}`. |
-| `issue list [--state open\|closed\|all] [--label NAME...]` | `ListIssues` | `provider`, `operation:"issue.list"`, `repository`, `items: Issue[]`. |
+| `issue list [--state open\|closed\|all] [--label NAME...] [--limit N]` | `ListIssues` | `provider`, `operation:"issue.list"`, `repository`, `items: Issue[]`; default 30, maximum 100. |
 | `issue view NUMBER` | `GetIssue` | `provider`, `operation:"issue.view"`, `repository`, `item: Issue`. |
 | `issue comments NUMBER` | `ListIssueComments` | `provider`, `operation:"issue.comments"`, `repository`, `number`, `items: IssueComment[]`. |
 | `issue create --title TEXT --body-file PATH [--label NAME...]` | `CreateIssue` | `provider`, `operation:"issue.create"`, `repository`, `number`, `success:true`, `url`. |
@@ -154,7 +157,7 @@ exit code.
 | `issue close NUMBER` | `SetIssueState(...,"closed")` | `provider`, `operation:"issue.close"`, `repository`, `number`, `success:true`, optional `url`. |
 | `issue remove-label NUMBER --id LABEL_ID` | `RemoveIssueLabel` | `provider`, `operation:"issue.remove-label"`, `repository`, `number`, `success:true`. |
 | `issue comment NUMBER --body-file PATH` | `CreateIssueComment` | `provider`, `operation:"issue.comment"`, `repository`, `number`, `success:true`, `url`. |
-| `pr list [--state open\|closed\|all]` | `ListPullRequests` | `provider`, `operation:"pr.list"`, `repository`, `items: PullRequest[]`. |
+| `pr list [--state open\|closed\|all] [--limit N]` | `ListPullRequests` | `provider`, `operation:"pr.list"`, `repository`, `items: PullRequest[]`; default 30, maximum 100. |
 | `pr view NUMBER` | `GetPullRequest` | `provider`, `operation:"pr.view"`, `repository`, `item: PullRequest`. |
 | `pr comments NUMBER` | `ListPullRequestComments` | `provider`, `operation:"pr.comments"`, `repository`, `number`, `items: PullRequestComment[]`. |
 | `pr diff NUMBER` | `GetPullRequestDiff` | `provider`, `operation:"pr.diff"`, `repository`, `number`, `diff: string`. |

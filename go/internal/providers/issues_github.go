@@ -10,6 +10,20 @@ import (
 	gh "github.com/google/go-github/v93/github"
 )
 
+func matchesAnyLabel(got, want []string) bool {
+	if len(want) == 0 {
+		return true
+	}
+	for _, expected := range want {
+		for _, actual := range got {
+			if actual == expected {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Issue methods translate GitHub issues and comments into core types and filter pull requests from issue results.
 func (p *GitHub) ListIssues(ctx context.Context, owner, repo string, f core.IssueFilter) ([]core.Issue, error) {
 	out := []core.Issue{}
@@ -30,7 +44,14 @@ func (p *GitHub) ListIssues(ctx context.Context, owner, repo string, f core.Issu
 			if v.IsPullRequest() {
 				continue
 			}
-			out = append(out, ghIssue(v))
+			item := ghIssue(v)
+			if !matchesAnyLabel(item.Labels, f.Labels) {
+				continue
+			}
+			out = append(out, item)
+			if len(out) >= size {
+				return out, nil
+			}
 		}
 		pagesRead++
 		if resp.NextPage == 0 {

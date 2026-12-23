@@ -88,6 +88,11 @@ operations; provider capability differences and unsupported operations are
 reported by the selected adapter. Git-native branch and worktree operations
 remain Git commands.
 
+`issue list`, `pr list`, and `label list` accept `--limit N` (1–100, default
+30). The value caps returned results. Issue `--label` filters retain any-label
+matching and are applied before the cap; internal complete label inventories
+used for mutation preflight remain uncapped. `sc-go capabilities` preserves
+its broad capability flags and reports scoped-label and list-limit details.
 `label list --repo OWNER/NAME` accepts `--scope repo|org|all` (default `all`).
 Repository labels are listed before organization labels. GitHub organization
 scope is empty; Forgejo organization scope uses the repository owner's

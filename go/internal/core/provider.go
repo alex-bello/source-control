@@ -78,9 +78,10 @@ type IssueComment struct {
 }
 
 type IssueFilter struct {
-	State string
-	Limit int
-	Page  int
+	State  string
+	Limit  int
+	Page   int
+	Labels []string
 }
 
 type IssueInput struct {
@@ -112,4 +113,16 @@ type OperationsV1 interface {
 	ListScopedLabels(context.Context, string, string, string) ([]Label, error)
 	CreateLabel(context.Context, string, string, Label) (Label, error)
 	DeleteLabel(context.Context, string, string, string) error
+}
+
+// BoundedLabelLister exposes user-facing pagination without weakening the
+// complete ListLabels inventory used by mutation safety checks.
+type BoundedLabelLister interface {
+	ListLabelsLimited(context.Context, string, string, int) ([]Label, error)
+}
+
+// BoundedScopedLabelLister exposes result-limited scoped lists without
+// weakening the complete ListScopedLabels inventory used by mutation checks.
+type BoundedScopedLabelLister interface {
+	ListScopedLabelsLimited(context.Context, string, string, string, int) ([]Label, error)
 }

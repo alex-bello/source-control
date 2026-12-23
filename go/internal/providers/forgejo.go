@@ -121,6 +121,21 @@ func (p *Forgejo) ListLabels(_ context.Context, owner, repo string) ([]core.Labe
 	return out, nil
 }
 
+func (p *Forgejo) ListLabelsLimited(_ context.Context, owner, repo string, limit int) ([]core.Label, error) {
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("limit must be between 1 and 100")
+	}
+	rows, _, err := p.client.ListRepoLabels(owner, repo, forgejo.ListLabelsOptions{ListOptions: forgejo.ListOptions{Page: 1, PageSize: limit}})
+	if err != nil {
+		return nil, safeError(err)
+	}
+	out := make([]core.Label, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, core.Label{ID: fmt.Sprint(row.ID), Name: row.Name, Color: row.Color, Description: row.Description})
+	}
+	return out, nil
+}
+
 func (p *Forgejo) ListScopedLabels(ctx context.Context, owner, repo, scope string) ([]core.Label, error) {
 	if scope != "repo" && scope != "org" && scope != "all" {
 		return nil, fmt.Errorf("invalid label scope")
@@ -155,6 +170,45 @@ func (p *Forgejo) ListScopedLabels(ctx context.Context, owner, repo, scope strin
 			if err := checkPaginationLimit(page, true); err != nil {
 				return nil, err
 			}
+		}
+	}
+	return out, nil
+}
+
+func (p *Forgejo) ListScopedLabelsLimited(ctx context.Context, owner, repo, scope string, limit int) ([]core.Label, error) {
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("limit must be between 1 and 100")
+	}
+	if scope != "repo" && scope != "org" && scope != "all" {
+		return nil, fmt.Errorf("invalid label scope")
+	}
+	out := []core.Label{}
+	remaining := limit
+	if scope == "repo" || scope == "all" {
+		rows, err := p.ListLabelsLimited(ctx, owner, repo, remaining)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			row.Scope = "repository"
+			out = append(out, row)
+		}
+		remaining -= len(rows)
+	}
+	if (scope == "org" || scope == "all") && remaining > 0 {
+		rows, response, err := p.client.ListOrgLabels(owner, forgejo.ListLabelsOptions{ListOptions: forgejo.ListOptions{Page: 1, PageSize: remaining}})
+		if err != nil {
+			if response != nil && response.Response != nil && response.StatusCode == http.StatusNotFound {
+				return out, nil
+			}
+			return nil, safeError(err)
+		}
+		for _, row := range rows {
+			if remaining == 0 {
+				break
+			}
+			out = append(out, core.Label{ID: fmt.Sprint(row.ID), Name: row.Name, Color: row.Color, Description: row.Description, Scope: "organization"})
+			remaining--
 		}
 	}
 	return out, nil

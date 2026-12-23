@@ -11,6 +11,49 @@ import (
 	"git.dageniusal.top/operator/source-control/go/internal/core"
 )
 
+func TestBoundedLabelListsRequestOnlyTheRequestedPage(t *testing.T) {
+	for _, provider := range []string{"github", "forgejo"} {
+		t.Run(provider, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/version") {
+					_, _ = w.Write([]byte(`{"version":"1.22.0"}`))
+					return
+				}
+				requests++
+				pageSize := r.URL.Query().Get("limit")
+				if provider == "github" {
+					pageSize = r.URL.Query().Get("per_page")
+				}
+				if r.URL.Query().Get("page") != "1" || pageSize != "2" {
+					t.Errorf("unexpected query %s", r.URL.RawQuery)
+				}
+				w.Header().Set("Link", `<`+serverURL(r)+r.URL.Path+`?page=2>; rel="next"`)
+				_, _ = w.Write([]byte(`[ {"id":1,"name":"a"}, {"id":2,"name":"b"} ]`))
+			}))
+			defer server.Close()
+			var rows []core.Label
+			var err error
+			if provider == "github" {
+				p, e := NewGitHub(server.URL, "token")
+				if e != nil {
+					t.Fatal(e)
+				}
+				rows, err = p.ListScopedLabelsLimited(context.Background(), "o", "r", "all", 2)
+			} else {
+				p, e := NewForgejo(server.URL, "token")
+				if e != nil {
+					t.Fatal(e)
+				}
+				rows, err = p.ListScopedLabelsLimited(context.Background(), "o", "r", "all", 2)
+			}
+			if err != nil || len(rows) != 2 || requests != 1 {
+				t.Fatalf("rows=%v requests=%d err=%v", rows, requests, err)
+			}
+		})
+	}
+}
+
 func TestGitHubProviderV1Operations(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {

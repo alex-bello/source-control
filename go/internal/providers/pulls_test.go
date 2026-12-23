@@ -49,9 +49,49 @@ func TestGitHubPullListPaginatesAndNormalizes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := p.ListPullRequests(context.Background(), "acme", "widget", "open")
+	rows, err := p.ListPullRequests(context.Background(), "acme", "widget", "open", 30)
 	if err != nil || len(rows) != 2 || rows[1].Number != 2 || rows[1].Head != "topic" || rows[1].Draft == nil || !*rows[1].Draft {
 		t.Fatalf("ListPullRequests = %#v, %v", rows, err)
+	}
+}
+
+func TestPullListsStopAtRequestedLimit(t *testing.T) {
+	for _, kind := range []string{"github", "forgejo"} {
+		t.Run(kind, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/version") {
+					_, _ = w.Write([]byte(`{"version":"1.22.0"}`))
+					return
+				}
+				requests++
+				w.Header().Set("Link", `<`+serverURL(r)+r.URL.Path+`?page=2>; rel="next"`)
+				if kind == "github" {
+					_, _ = w.Write([]byte(`[{"number":1,"title":"one","state":"open"},{"number":2,"title":"two","state":"open"}]`))
+				} else {
+					_, _ = w.Write([]byte(`[{"number":1,"title":"one","state":"open"},{"number":2,"title":"two","state":"open"}]`))
+				}
+			}))
+			defer server.Close()
+			var rows []core.PullRequest
+			var err error
+			if kind == "github" {
+				p, e := NewGitHub(server.URL, "token")
+				if e != nil {
+					t.Fatal(e)
+				}
+				rows, err = p.ListPullRequests(context.Background(), "o", "r", "open", 1)
+			} else {
+				p, e := NewForgejo(server.URL, "token")
+				if e != nil {
+					t.Fatal(e)
+				}
+				rows, err = p.ListPullRequests(context.Background(), "o", "r", "open", 1)
+			}
+			if err != nil || len(rows) != 1 || requests != 1 {
+				t.Fatalf("rows=%#v requests=%d err=%v", rows, requests, err)
+			}
+		})
 	}
 }
 
@@ -67,7 +107,7 @@ func TestGitHubPullPaginationStopsAtPageLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = p.ListPullRequests(context.Background(), "acme", "widget", "open")
+	_, err = p.ListPullRequests(context.Background(), "acme", "widget", "open", 30)
 	if err == nil || !strings.Contains(err.Error(), "maximum of 100 pages") {
 		t.Fatalf("expected pagination limit error, got %v", err)
 	}
@@ -93,7 +133,7 @@ func TestForgejoPullListNormalizes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := p.ListPullRequests(context.Background(), "acme", "widget", "open")
+	rows, err := p.ListPullRequests(context.Background(), "acme", "widget", "open", 30)
 	if err != nil || len(rows) != 1 || rows[0].Number != 3 || rows[0].URL == "" || rows[0].Draft == nil || !*rows[0].Draft {
 		t.Fatalf("ListPullRequests = %#v, %v", rows, err)
 	}
@@ -115,7 +155,7 @@ func TestForgejoPullPaginationStopsAtPageLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = p.ListPullRequests(context.Background(), "acme", "widget", "open")
+	_, err = p.ListPullRequests(context.Background(), "acme", "widget", "open", 30)
 	if err == nil || !strings.Contains(err.Error(), "maximum of 100 pages") {
 		t.Fatalf("expected pagination limit error, got %v", err)
 	}

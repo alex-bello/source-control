@@ -53,12 +53,38 @@ func TestForgejoIssueListFollowsPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, err := p.ListIssues(context.Background(), "o", "r", core.IssueFilter{State: "open", Limit: 1})
+	items, err := p.ListIssues(context.Background(), "o", "r", core.IssueFilter{State: "open", Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(items) != 2 || items[1].Number != 2 {
 		t.Fatalf("pagination result: %#v", items)
+	}
+}
+
+func TestForgejoIssueLabelFilterPaginatesBeforeLimit(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/version") {
+			_, _ = w.Write([]byte(`{"version":"1.22.0"}`))
+			return
+		}
+		requests++
+		if r.URL.Query().Get("page") == "2" {
+			_, _ = w.Write([]byte(`[{"number":2,"title":"wanted","state":"open","labels":[{"name":"wanted"}]}]`))
+			return
+		}
+		w.Header().Set("Link", `<http://`+r.Host+`/api/v1/repos/o/r/issues?page=2>; rel="next"`)
+		_, _ = w.Write([]byte(`[{"number":1,"title":"other","state":"open","labels":[{"name":"other"}]}]`))
+	}))
+	defer server.Close()
+	p, err := NewForgejo(server.URL, "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := p.ListIssues(context.Background(), "o", "r", core.IssueFilter{State: "open", Limit: 1, Labels: []string{"wanted"}})
+	if err != nil || len(items) != 1 || items[0].Number != 2 || requests != 2 {
+		t.Fatalf("items=%#v requests=%d err=%v", items, requests, err)
 	}
 }
 

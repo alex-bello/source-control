@@ -27,12 +27,34 @@ func TestGitHubListIssuesFollowsPaginationAndFiltersPullRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, err := p.ListIssues(context.Background(), "o", "r", core.IssueFilter{State: "open", Limit: 1})
+	items, err := p.ListIssues(context.Background(), "o", "r", core.IssueFilter{State: "open", Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(items) != 2 || items[0].Number != 1 || items[1].Number != 2 {
 		t.Fatalf("unexpected items: %#v", items)
+	}
+}
+
+func TestGitHubIssueAnyLabelFilterPaginatesBeforeLimit(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.URL.Query().Get("page") == "2" {
+			_, _ = w.Write([]byte(`[{"number":2,"title":"other","state":"open","labels":[{"name":"other"}]}]`))
+			return
+		}
+		w.Header().Set("Link", `<`+issueServerURL(r)+`/api/v3/repos/o/r/issues?page=2>; rel="next"`)
+		_, _ = w.Write([]byte(`[{"number":1,"title":"skip","state":"open","labels":[{"name":"skip"}]}]`))
+	}))
+	defer server.Close()
+	p, err := NewGitHub(server.URL, "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := p.ListIssues(context.Background(), "o", "r", core.IssueFilter{State: "open", Limit: 1, Labels: []string{"wanted", "other"}})
+	if err != nil || len(items) != 1 || items[0].Number != 2 || requests != 2 {
+		t.Fatalf("any-label semantics: items=%#v requests=%d err=%v", items, requests, err)
 	}
 }
 

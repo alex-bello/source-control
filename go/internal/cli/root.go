@@ -94,6 +94,7 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 		return writeJSON(cmd.OutOrStdout(), map[string]any{
 			"provider": id, "operation": "capabilities", "repository": repository,
 			"tool": providerToolMetadata(id), "capabilities": caps,
+			"details": map[string]any{"scoped_labels": true, "list_limits": map[string]any{"available": true, "default": 30, "maximum": 100}},
 		})
 	}}
 	capabilities.Flags().StringVar(&capabilityProvider, "provider", "", "github or forgejo")
@@ -378,14 +379,27 @@ func isForgejoHost(ctx context.Context, host string) bool {
 
 func labelCommand(name string, provider, host, repo *string, store core.CredentialStore, redactor *core.Redactor) *cobra.Command {
 	scope := "all"
+	limit := 30
 	c := &cobra.Command{Use: name, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if scope != "repo" && scope != "org" && scope != "all" {
+		if name == "list" && (limit < 1 || limit > 100) {
+			return core.NewError(core.ErrorUsage, "--limit must be between 1 and 100")
+		}
+		if name == "list" && scope != "repo" && scope != "org" && scope != "all" {
 			return core.NewError(core.ErrorUsage, "--scope must be repo, org, or all")
 		}
 		return withProvider(cmd, *provider, *host, *repo, store, redactor, func(p core.OperationsV1, id core.ProviderID, o, r string) error {
-			rows, err := p.ListScopedLabels(cmd.Context(), o, r, scope)
+			var rows []core.Label
+			var err error
+			if bounded, ok := p.(core.BoundedScopedLabelLister); ok {
+				rows, err = bounded.ListScopedLabelsLimited(cmd.Context(), o, r, scope, limit)
+			} else {
+				rows, err = p.ListScopedLabels(cmd.Context(), o, r, scope)
+			}
 			if err != nil {
 				return core.NewError(core.ErrorNative, "label list failed")
+			}
+			if len(rows) > limit {
+				rows = rows[:limit]
 			}
 			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "label.list", "repository": *repo, "items": rows})
 		})
@@ -393,8 +407,11 @@ func labelCommand(name string, provider, host, repo *string, store core.Credenti
 	c.Flags().StringVar(provider, "provider", "", "github or forgejo")
 	c.Flags().StringVar(host, "host", "", "provider host")
 	c.Flags().StringVar(repo, "repo", "", "OWNER/NAME")
-	c.Flags().StringVar(&scope, "scope", "all", "repo, org, or all label scopes")
 	_ = c.MarkFlagRequired("repo")
+	if name == "list" {
+		c.Flags().StringVar(&scope, "scope", "all", "repo, org, or all label scopes")
+		c.Flags().IntVar(&limit, "limit", 30, "maximum results (1-100)")
+	}
 	return c
 }
 

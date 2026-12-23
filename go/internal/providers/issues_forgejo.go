@@ -32,7 +32,14 @@ func (p *Forgejo) ListIssues(ctx context.Context, o, r string, f core.IssueFilte
 			if v.PullRequest != nil {
 				continue
 			}
-			out = append(out, forgejoIssue(v))
+			item := forgejoIssue(v)
+			if !matchesAnyLabel(item.Labels, f.Labels) {
+				continue
+			}
+			out = append(out, item)
+			if len(out) >= size {
+				return out, nil
+			}
 		}
 		pagesRead++
 		hasNextPage := resp != nil && resp.NextPage != 0

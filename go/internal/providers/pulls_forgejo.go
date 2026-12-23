@@ -14,7 +14,10 @@ import (
 )
 
 // Pull methods preserve Forgejo pagination and draft behavior while normalizing results for core.
-func (p *Forgejo) ListPullRequests(_ context.Context, owner, repo, state string) ([]core.PullRequest, error) {
+func (p *Forgejo) ListPullRequests(_ context.Context, owner, repo, state string, limit int) ([]core.PullRequest, error) {
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("limit must be between 1 and 100")
+	}
 	if state == "" {
 		state = "open"
 	}
@@ -30,6 +33,9 @@ func (p *Forgejo) ListPullRequests(_ context.Context, owner, repo, state string)
 		}
 		for _, row := range rows {
 			out = append(out, normalizeForgejoPull(row))
+			if len(out) == limit {
+				return out, nil
+			}
 		}
 		pagesRead++
 		hasNextPage := resp != nil && resp.NextPage != 0

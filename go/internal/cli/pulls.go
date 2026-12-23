@@ -20,9 +20,13 @@ func addPullRequestCommands(root *cobra.Command, redactor *core.Redactor, store 
 	pr.PersistentFlags().StringVar(&repo, "repo", "", "OWNER/NAME")
 
 	listState := "open"
+	listLimit := 30
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if listLimit < 1 || listLimit > 100 {
+			return core.NewError(core.ErrorUsage, "--limit must be between 1 and 100")
+		}
 		return withPullProvider(cmd, provider, host, repo, store, redactor, func(p core.PullRequestsV1, id core.ProviderID, owner, name string) error {
-			rows, err := p.ListPullRequests(cmd.Context(), owner, name, listState)
+			rows, err := p.ListPullRequests(cmd.Context(), owner, name, listState, listLimit)
 			if err != nil {
 				return core.NewError(core.ErrorNative, "pull request list failed")
 			}
@@ -34,6 +38,7 @@ func addPullRequestCommands(root *cobra.Command, redactor *core.Redactor, store 
 		})
 	}}
 	list.Flags().StringVar(&listState, "state", "open", "open, closed, or all")
+	list.Flags().IntVar(&listLimit, "limit", 30, "maximum results (1-100)")
 	pr.AddCommand(list)
 
 	view := prNumberCommand("view", &provider, &host, &repo, store, redactor, func(cmd *cobra.Command, p core.PullRequestsV1, id core.ProviderID, owner, name string, n int) error {

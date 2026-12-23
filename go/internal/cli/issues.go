@@ -43,6 +43,7 @@ func preflightIssueLabels(ctx context.Context, lister scopedLabelLister, owner, 
 func addIssueCommands(root *cobra.Command, redactor *core.Redactor, store core.CredentialStore) {
 	var provider, host, repo, state, bodyFile string
 	var labels []string
+	var limit int
 	group := &cobra.Command{Use: "issue", Short: "Issue operations"}
 	setup := func(c *cobra.Command) {
 		c.Flags().StringVar(&provider, "provider", "", "github or forgejo")
@@ -70,40 +71,26 @@ func addIssueCommands(root *cobra.Command, redactor *core.Redactor, store core.C
 		})
 	}
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if limit < 1 || limit > 100 {
+			return core.NewError(core.ErrorUsage, "--limit must be between 1 and 100")
+		}
 		if state != "open" && state != "closed" && state != "all" {
 			return core.NewError(core.ErrorUsage, "--state must be open, closed, or all")
 		}
 		return with(cmd, func(p core.IssueOperationsV1, id core.ProviderID, o, r string) error {
-			items, e := p.ListIssues(cmd.Context(), o, r, core.IssueFilter{State: state, Limit: 100})
+			items, e := p.ListIssues(cmd.Context(), o, r, core.IssueFilter{State: state, Limit: limit, Labels: labels})
 			if e != nil {
 				return core.NewError(core.ErrorNative, "issue list failed")
 			}
-			if len(labels) > 0 {
-				filtered := items[:0]
-				for _, item := range items {
-					match := false
-					for _, want := range labels {
-						for _, got := range item.Labels {
-							if got == want {
-								match = true
-								break
-							}
-						}
-						if match {
-							break
-						}
-					}
-					if match {
-						filtered = append(filtered, item)
-					}
-				}
-				items = filtered
+			if len(items) > limit {
+				items = items[:limit]
 			}
 			return writeJSON(cmd.OutOrStdout(), map[string]any{"provider": id, "operation": "issue.list", "repository": repo, "items": items})
 		})
 	}}
 	setup(list)
 	list.Flags().StringVar(&state, "state", "open", "open, closed, or all")
+	list.Flags().IntVar(&limit, "limit", 30, "maximum results (1-100)")
 	list.Flags().StringArrayVar(&labels, "label", nil, "label name")
 	view := &cobra.Command{Use: "view NUMBER", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		n, e := get(cmd, args)

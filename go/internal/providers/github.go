@@ -92,6 +92,21 @@ func (p *GitHub) ListLabels(ctx context.Context, owner, repo string) ([]core.Lab
 	return out, nil
 }
 
+func (p *GitHub) ListLabelsLimited(ctx context.Context, owner, repo string, limit int) ([]core.Label, error) {
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("limit must be between 1 and 100")
+	}
+	rows, _, err := p.client.Issues.ListLabels(ctx, owner, repo, &gh.ListOptions{Page: 1, PerPage: limit})
+	if err != nil {
+		return nil, safeError(err)
+	}
+	out := make([]core.Label, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, core.Label{ID: row.GetNodeID(), Name: row.GetName(), Color: row.GetColor(), Description: row.GetDescription()})
+	}
+	return out, nil
+}
+
 func (p *GitHub) ListScopedLabels(ctx context.Context, owner, repo, scope string) ([]core.Label, error) {
 	if scope != "repo" && scope != "org" && scope != "all" {
 		return nil, fmt.Errorf("invalid label scope")
@@ -100,6 +115,26 @@ func (p *GitHub) ListScopedLabels(ctx context.Context, owner, repo, scope string
 		return []core.Label{}, nil
 	}
 	rows, err := p.ListLabels(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		rows[i].Scope = "repository"
+	}
+	return rows, nil
+}
+
+func (p *GitHub) ListScopedLabelsLimited(ctx context.Context, owner, repo, scope string, limit int) ([]core.Label, error) {
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("limit must be between 1 and 100")
+	}
+	if scope != "repo" && scope != "org" && scope != "all" {
+		return nil, fmt.Errorf("invalid label scope")
+	}
+	if scope == "org" {
+		return []core.Label{}, nil
+	}
+	rows, err := p.ListLabelsLimited(ctx, owner, repo, limit)
 	if err != nil {
 		return nil, err
 	}
