@@ -15,19 +15,20 @@ Those documents are useful context, but they do not define the Go interfaces.
 ## Adapter shape
 
 The current provider ID values are `github` and `forgejo`. A provider adapter
-implements `ProviderV1` and `OperationsV1`. Issue and pull-request operations
-are separate optional interfaces so an adapter may omit either group:
+implements `ProviderV1` and `OperationsV1`. Issue, pull-request, and release
+operations are separate optional interfaces so an adapter may omit a group:
 
 - `ProviderV1` — version, identity, and coarse capabilities.
 - `OperationsV1` — embeds `ProviderV1`; authentication validation, repository
   view, and repository labels.
 - `IssueOperationsV1` — issue and issue-comment operations.
 - `PullRequestsV1` — pull-request operations.
+- `ReleaseOperationsV1` — provider release creation.
 
 The CLI currently constructs providers in `makeProvider` and accepts provider
 IDs in `providerID`; adding an adapter also requires registering its ID and
 factory there. The factory currently returns `OperationsV1`, then commands use
-interface assertions for issue and pull-request support.
+interface assertions for issue, pull-request, and release support.
 
 All operation methods receive a `context.Context`, followed by owner and
 repository as separate strings when repository scope is needed. Numbers are
@@ -46,7 +47,7 @@ its Go type or command envelope makes that explicit.
 | Type | Fields and meaning |
 | --- | --- |
 | `ProviderIdentity` | `id` provider ID; `host` configured API host; optional `account`. |
-| `CapabilitySet` | `repository`, `auth`, `labels`, `issues`, and `pulls` booleans. These are broad groups, not per-operation support flags. |
+| `CapabilitySet` | `repository`, `auth`, `labels`, `issues`, `pulls`, `pr_merge`, `pr_close`, and `release_create` booleans. |
 | `Repository` | `full_name`, `url`, `private`. |
 | `Label` | `id`, `name`, `color`, `description`, and optional `scope` (`repository` or `organization` for scoped lists). `id` is a string so native provider IDs can be represented. |
 | `Issue` | `number` (int64), `title`, `body`, `state`, `author`, `url`, `labels` (names), `createdAt`, `updatedAt`. |
@@ -54,6 +55,8 @@ its Go type or command envelope makes that explicit.
 | `PullRequest` | `number`, `title`, `body`, `state`, `author`, `url`, `labels` (names), `createdAt`, `updatedAt`, `base`, `head`, `draft`, `mergeable`. `draft` and `mergeable` are `*bool` and can be JSON `null` when unknown. |
 | `PullRequestComment` | `id` (string), `author`, `body`, `url`, `created_at`, `updated_at`. |
 | `PullRequestCheck` | `name`, `state`, `url`, optional `workflow` (omitted when empty). |
+| `ReleaseCreateInput` | Internal request fields `TagName`, `Title`, `Notes`, `Draft`, and `Prerelease`. Notes are supplied to the provider but omitted from CLI output. |
+| `ProviderRelease` | Normalized `tag_name`, `title`, `notes`, `url`, `draft`, and `prerelease` fields returned by the adapter after verification. |
 | `IssueFilter` | Internal inputs `State`, `Limit`, `Page`, and any-of `Labels`; there are no JSON tags. `Limit` is the maximum returned result count. |
 | `IssueInput` | Internal inputs `Title`, `Body`, `Labels`, `HasTitle`, `HasBody`; the `Has*` fields distinguish an omitted edit field from an explicitly supplied empty value. |
 | `PullRequestInput` | `title`, `body`, `head`, `base`, `draft`, `labels`. |
@@ -81,7 +84,7 @@ objects.
 | --- | --- | --- |
 | `ContractVersion() int` | none | Current adapter contract version; v1 is `1`. |
 | `Identity() ProviderIdentity` | none | Provider ID and host, with account when known. |
-| `Capabilities(ctx) (CapabilitySet, error)` | Context | Broad feature-group support flags. Current GitHub and Forgejo adapters return all five flags as `true`. |
+| `Capabilities(ctx) (CapabilitySet, error)` | Context | Support flags. Current GitHub and Forgejo adapters return all implemented operation flags as `true`. |
 
 ### `OperationsV1`
 
@@ -141,7 +144,7 @@ exit code.
 
 | Go command | Provider method(s) | Successful JSON shape |
 | --- | --- | --- |
-| `capabilities --provider ID` | None today; flags are hard-coded in the CLI. | `{"provider":"ID","capabilities":{"repository":true,"auth":true,"labels":true,"issues":true,"pulls":true,"pr_merge":true,"pr_close":true}}` |
+| `capabilities --provider ID` | None today; flags are hard-coded in the CLI. | `{"provider":"ID","capabilities":{"repository":true,"auth":true,"labels":true,"issues":true,"pulls":true,"pr_merge":true,"pr_close":true,"release_create":true}}` |
 | `auth login --provider ID [--host HOST]` | `ValidateToken`; CLI reads the token from stdin and stores it in `CredentialStore`. | `provider`, `host`, `account`, `authenticated:true`. |
 | `auth status --provider ID [--host HOST]` | `ValidateToken` when a credential is found. | `provider`, `host`, `account`, `authenticated`, and `credential_source`; without a credential, `authenticated:false`. |
 | `auth logout --provider ID [--host HOST]` | None for provider APIs; CLI deletes from `CredentialStore` and reports any environment credential that remains. | `provider`, `host`, and either `authenticated:false` or `environment_credential_remains:true`, `credential_source`, and `authentication_validity:"unknown"`. |
@@ -168,6 +171,7 @@ exit code.
 | `pr ready NUMBER` | `MarkPullRequestReady`, then `GetPullRequest` to verify | `provider`, `operation:"pr.ready"`, `repository`, `number`, `success:true`, `url`. |
 | `pr merge NUMBER --method merge|squash|rebase --yes` | `PullRequestMutationsV1.MergePullRequest`, then `GetPullRequest` to verify | `provider`, `operation:"pr.merge"`, `repository`, `number`, `success:true`, `url`. Requires `SC_ALLOW_DESTRUCTIVE=1` and `--yes` before provider access. |
 | `pr close NUMBER --yes` | `PullRequestMutationsV1.ClosePullRequest`, then `GetPullRequest` to verify | `provider`, `operation:"pr.close"`, `repository`, `number`, `success:true`, `url`. Requires `SC_ALLOW_DESTRUCTIVE=1` and `--yes` before provider access. |
+| `release create --tag TAG --title TEXT --notes-file PATH [--draft] [--prerelease] --yes` | `ReleaseOperationsV1.CreateRelease` | `provider`, `operation:"release.create"`, `repository`, `success:true`, `tag`, `title`, `draft`, `prerelease`, `url`. Requires `SC_ALLOW_DESTRUCTIVE=1` and `--yes` before provider access. Notes are read and validated locally before provider access and omitted from output. Provider results are checked against the requested fields before reporting success. |
 | `pr checkout NUMBER` | `GetPullRequest` for verification; checkout itself is CLI/local Git work | `provider`, `operation:"pr.checkout"`, `repository`, `number`, `success:true`. |
 
 `--provider`, `--host`, and `--repo` are CLI routing/credential inputs, not
@@ -184,8 +188,8 @@ contract does not settle the behavior marked as a gap.
 
 | Area | Current behavior / gap |
 | --- | --- |
-| Capabilities | The interface offers only five broad booleans. Both adapters currently return all `true`, and Go `capabilities` does not call `Capabilities` at all. Support cannot be reported per operation. |
-| Optional operation groups | The CLI checks whether the adapter implements the whole issue or pull-request interface. There is no per-method capability declaration. |
+| Capabilities | `CapabilitySet` exposes eight booleans for repository, auth, labels, issues, pull requests, pull-request merge, pull-request close, and release creation. Both adapters currently return all `true`, and Go `capabilities` does not call `Capabilities` at all. |
+| Optional operation groups | The CLI checks whether the adapter implements the whole issue, pull-request, or release interface. There is no per-method capability declaration. |
 | Pagination | Issue and issue-comment methods accept `IssueFilter`; PR list takes only a state string; PR comments and labels have no filter argument. Adapters pick page sizes and generally traverse pages internally. The meaning of `Limit` as maximum result count versus page size is not formalized. |
 | Context cancellation | GitHub calls generally pass `ctx`. Several Forgejo SDK methods ignore the supplied context because the SDK methods do not accept one. Forgejo pull-request comments use a context-aware HTTP request. Do not assume uniform cancellation from the interface alone. |
 | Label identity | `Label.ID` is a string, but GitHub `ListLabels` returns a decimal ID while GitHub `CreateLabel` currently returns a node ID. Forgejo uses decimal IDs. This is inconsistent for one provider. |

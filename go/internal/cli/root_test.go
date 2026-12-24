@@ -233,7 +233,7 @@ func TestCapabilitiesCommandReportsProviderSupport(t *testing.T) {
 	if code := Execute([]string{"capabilities", "--provider", "github"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("Execute exit = %d; stderr=%s", code, stderr.String())
 	}
-	for _, want := range []string{`"provider":"github"`, `"repository":true`, `"auth":true`, `"labels":true`, `"issues":true`, `"pulls":true`, `"pr_merge":true`, `"pr_close":true`} {
+	for _, want := range []string{`"provider":"github"`, `"repository":true`, `"auth":true`, `"labels":true`, `"issues":true`, `"pulls":true`, `"pr_merge":true`, `"pr_close":true`, `"release_create":true`} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("capabilities output %q missing %q", stdout.String(), want)
 		}
@@ -247,6 +247,7 @@ func TestPullRequestDestructiveCommandsGateBeforeProviderSetup(t *testing.T) {
 	}{
 		{name: "merge", args: []string{"pr", "merge", "1", "--method", "squash", "--yes", "--provider", "invalid", "--repo", "owner/repo"}},
 		{name: "close", args: []string{"pr", "close", "1", "--yes", "--provider", "invalid", "--repo", "owner/repo"}},
+		{name: "release create", args: []string{"release", "create", "--tag", "v1", "--title", "Release", "--notes-file", "notes.md", "--yes", "--provider", "invalid", "--repo", "owner/repo"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name+" requires environment opt-in", func(t *testing.T) {
@@ -271,6 +272,14 @@ func TestPullRequestDestructiveCommandsGateBeforeProviderSetup(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := Execute([]string{"pr", "merge", "1", "--method", "fast-forward", "--yes", "--provider", "invalid", "--repo", "owner/repo"}, &stdout, &stderr)
 		if code != core.ExitUsage || !strings.Contains(stderr.String(), "merge, squash, or rebase") {
+			t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+	})
+	t.Run("release create requires per-call confirmation", func(t *testing.T) {
+		t.Setenv("SC_ALLOW_DESTRUCTIVE", "1")
+		var stdout, stderr bytes.Buffer
+		code := Execute([]string{"release", "create", "--tag", "v1", "--title", "Release", "--notes-file", "notes.md", "--provider", "invalid", "--repo", "owner/repo"}, &stdout, &stderr)
+		if code != core.ExitUnsupported || !strings.Contains(stderr.String(), "--yes") {
 			t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 		}
 	})

@@ -43,7 +43,7 @@ func (p *GitHub) Identity() core.ProviderIdentity {
 }
 
 func (p *GitHub) Capabilities(context.Context) (core.CapabilitySet, error) {
-	return core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true, PullMerge: true, PullClose: true}, nil
+	return core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true, PullMerge: true, PullClose: true, ReleaseCreate: true}, nil
 }
 
 func (p *GitHub) ValidateToken(ctx context.Context) (string, error) {

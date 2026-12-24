@@ -83,10 +83,10 @@ Manager; on Linux they use Secret Service when available. The CLI does not
 fall back to plaintext files. Headless environments can supply
 `SC_GITHUB_TOKEN` or `SC_FORGEJO_TOKEN` for noninteractive commands. Environment
 credentials remain under the caller's control and are not removed by logout.
-The current command set covers repository, label, issue, and pull-request
-operations; provider capability differences and unsupported operations are
-reported by the selected adapter. Git-native branch and worktree operations
-remain Git commands.
+The command set covers repository, label, issue, pull-request, and provider
+release operations; provider release creation is distinct from publishing the
+`sc-go` binary artifacts described above. Git-native branch and worktree
+operations remain Git commands.
 
 `issue list`, `pr list`, and `label list` accept `--limit N` (1–100, default
 30). The value caps returned results. Issue `--label` filters retain any-label
@@ -98,6 +98,11 @@ its broad capability flags and reports scoped-label and list-limit details.
 require `SC_ALLOW_DESTRUCTIVE=1` and the per-command `--yes` flag; validation
 happens before credentials or provider access. Capability output reports both
 `pr_merge` and `pr_close` support.
+`sc-go release create --tag TAG --title TEXT --notes-file PATH [--draft]
+[--prerelease] --yes` creates a release in the selected provider repository.
+It requires both `SC_ALLOW_DESTRUCTIVE=1` and `--yes`; required fields and the
+notes file are validated before provider access. Capability output reports
+`release_create` support. Release notes are not included in command output.
 `label list --repo OWNER/NAME` accepts `--scope repo|org|all` (default `all`).
 Repository labels are listed before organization labels. GitHub organization
 scope is empty; Forgejo organization scope uses the repository owner's

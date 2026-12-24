@@ -56,6 +56,7 @@ func NewRootCommandWithStore(redactor *core.Redactor, store core.CredentialStore
 	addProviderCommands(cmd, redactor, store)
 	addIssueCommands(cmd, redactor, store)
 	addPullRequestCommands(cmd, redactor, store)
+	addReleaseCommands(cmd, redactor, store)
 	return cmd
 }
 
@@ -86,7 +87,7 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 		if err != nil {
 			return err
 		}
-		caps := core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true, PullMerge: true, PullClose: true}
+		caps := core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true, PullMerge: true, PullClose: true, ReleaseCreate: true}
 		var repository any
 		if detectedRepo != "" {
 			repository = detectedRepo

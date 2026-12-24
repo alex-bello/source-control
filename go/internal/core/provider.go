@@ -18,13 +18,14 @@ type ProviderIdentity struct {
 }
 
 type CapabilitySet struct {
-	Repository bool `json:"repository"`
-	Auth       bool `json:"auth"`
-	Labels     bool `json:"labels"`
-	Issues     bool `json:"issues"`
-	Pulls      bool `json:"pulls"`
-	PullMerge  bool `json:"pr_merge"`
-	PullClose  bool `json:"pr_close"`
+	Repository    bool `json:"repository"`
+	Auth          bool `json:"auth"`
+	Labels        bool `json:"labels"`
+	Issues        bool `json:"issues"`
+	Pulls         bool `json:"pulls"`
+	PullMerge     bool `json:"pr_merge"`
+	PullClose     bool `json:"pr_close"`
+	ReleaseCreate bool `json:"release_create"`
 }
 
 // ProviderV1 is the versioned seam implemented by provider adapters. This
