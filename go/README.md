@@ -93,6 +93,11 @@ remain Git commands.
 matching and are applied before the cap; internal complete label inventories
 used for mutation preflight remain uncapped. `sc-go capabilities` preserves
 its broad capability flags and reports scoped-label and list-limit details.
+`sc-go pr merge NUMBER --method merge|squash|rebase --yes` and
+`sc-go pr close NUMBER --yes` are available for both built-in providers. Both
+require `SC_ALLOW_DESTRUCTIVE=1` and the per-command `--yes` flag; validation
+happens before credentials or provider access. Capability output reports both
+`pr_merge` and `pr_close` support.
 `label list --repo OWNER/NAME` accepts `--scope repo|org|all` (default `all`).
 Repository labels are listed before organization labels. GitHub organization
 scope is empty; Forgejo organization scope uses the repository owner's

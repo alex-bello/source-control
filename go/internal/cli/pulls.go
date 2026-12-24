@@ -158,11 +158,81 @@ func addPullRequestCommands(root *cobra.Command, redactor *core.Redactor, store 
 	})
 	pr.AddCommand(ready)
 
+	var mergeMethod string
+	var mergeYes bool
+	merge := &cobra.Command{Use: "merge NUMBER", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		n, err := strconv.Atoi(args[0])
+		if err != nil || n < 1 {
+			return core.NewError(core.ErrorUsage, "pull request number must be positive")
+		}
+		method := core.PullRequestMergeMethod(mergeMethod)
+		if method != core.PullRequestMerge && method != core.PullRequestSquash && method != core.PullRequestRebase {
+			return core.NewError(core.ErrorUsage, "--method must be merge, squash, or rebase")
+		}
+		if err := requireDestructiveOptIn(mergeYes); err != nil {
+			return err
+		}
+		return withPullProvider(cmd, provider, host, repo, store, redactor, func(p core.PullRequestsV1, id core.ProviderID, owner, name string) error {
+			mutations, ok := p.(core.PullRequestMutationsV1)
+			if !ok {
+				return core.NewError(core.ErrorUnsupported, "pull request merge is unsupported")
+			}
+			if err := mutations.MergePullRequest(cmd.Context(), owner, name, n, method); err != nil {
+				return core.NewError(core.ErrorNative, "pull request merge failed")
+			}
+			row, err := p.GetPullRequest(cmd.Context(), owner, name, n)
+			if err != nil {
+				return core.NewError(core.ErrorNormalize, "merged pull request could not be read back")
+			}
+			return writeJSON(cmd.OutOrStdout(), prMutationEnvelope(id, "pr.merge", repo, n, row.URL))
+		})
+	}}
+	merge.Flags().StringVar(&mergeMethod, "method", "merge", "merge, squash, or rebase")
+	merge.Flags().BoolVar(&mergeYes, "yes", false, "confirm this destructive operation")
+	pr.AddCommand(merge)
+
+	var closeYes bool
+	closeCmd := &cobra.Command{Use: "close NUMBER", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		n, err := strconv.Atoi(args[0])
+		if err != nil || n < 1 {
+			return core.NewError(core.ErrorUsage, "pull request number must be positive")
+		}
+		if err := requireDestructiveOptIn(closeYes); err != nil {
+			return err
+		}
+		return withPullProvider(cmd, provider, host, repo, store, redactor, func(p core.PullRequestsV1, id core.ProviderID, owner, name string) error {
+			mutations, ok := p.(core.PullRequestMutationsV1)
+			if !ok {
+				return core.NewError(core.ErrorUnsupported, "pull request close is unsupported")
+			}
+			if err := mutations.ClosePullRequest(cmd.Context(), owner, name, n); err != nil {
+				return core.NewError(core.ErrorNative, "pull request close failed")
+			}
+			row, err := p.GetPullRequest(cmd.Context(), owner, name, n)
+			if err != nil {
+				return core.NewError(core.ErrorNormalize, "closed pull request could not be read back")
+			}
+			return writeJSON(cmd.OutOrStdout(), prMutationEnvelope(id, "pr.close", repo, n, row.URL))
+		})
+	}}
+	closeCmd.Flags().BoolVar(&closeYes, "yes", false, "confirm this destructive operation")
+	pr.AddCommand(closeCmd)
+
 	checkout := prNumberCommand("checkout", &provider, &host, &repo, store, redactor, func(cmd *cobra.Command, p core.PullRequestsV1, id core.ProviderID, owner, name string, n int) error {
 		return checkoutPullRequest(cmd, p, id, normalizedHost(id, host), owner, name, n)
 	})
 	pr.AddCommand(checkout)
 	root.AddCommand(pr)
+}
+
+func requireDestructiveOptIn(confirmed bool) error {
+	if os.Getenv("SC_ALLOW_DESTRUCTIVE") != "1" {
+		return core.NewError(core.ErrorUnsupported, "destructive operation requires SC_ALLOW_DESTRUCTIVE=1")
+	}
+	if !confirmed {
+		return core.NewError(core.ErrorUnsupported, "destructive operation requires --yes")
+	}
+	return nil
 }
 
 // pullRequestOutput preserves the normalized TypeScript CLI representation of

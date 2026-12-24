@@ -233,11 +233,47 @@ func TestCapabilitiesCommandReportsProviderSupport(t *testing.T) {
 	if code := Execute([]string{"capabilities", "--provider", "github"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("Execute exit = %d; stderr=%s", code, stderr.String())
 	}
-	for _, want := range []string{`"provider":"github"`, `"repository":true`, `"auth":true`, `"labels":true`, `"issues":true`, `"pulls":true`} {
+	for _, want := range []string{`"provider":"github"`, `"repository":true`, `"auth":true`, `"labels":true`, `"issues":true`, `"pulls":true`, `"pr_merge":true`, `"pr_close":true`} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("capabilities output %q missing %q", stdout.String(), want)
 		}
 	}
+}
+
+func TestPullRequestDestructiveCommandsGateBeforeProviderSetup(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "merge", args: []string{"pr", "merge", "1", "--method", "squash", "--yes", "--provider", "invalid", "--repo", "owner/repo"}},
+		{name: "close", args: []string{"pr", "close", "1", "--yes", "--provider", "invalid", "--repo", "owner/repo"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+" requires environment opt-in", func(t *testing.T) {
+			t.Setenv("SC_ALLOW_DESTRUCTIVE", "")
+			var stdout, stderr bytes.Buffer
+			code := Execute(tt.args, &stdout, &stderr)
+			if code != core.ExitUnsupported || !strings.Contains(stderr.String(), "SC_ALLOW_DESTRUCTIVE=1") {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+		})
+	}
+	t.Run("merge requires per-call confirmation", func(t *testing.T) {
+		t.Setenv("SC_ALLOW_DESTRUCTIVE", "1")
+		var stdout, stderr bytes.Buffer
+		code := Execute([]string{"pr", "merge", "1", "--provider", "invalid", "--repo", "owner/repo"}, &stdout, &stderr)
+		if code != core.ExitUnsupported || !strings.Contains(stderr.String(), "--yes") {
+			t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+	})
+	t.Run("invalid merge method is rejected before provider setup", func(t *testing.T) {
+		t.Setenv("SC_ALLOW_DESTRUCTIVE", "1")
+		var stdout, stderr bytes.Buffer
+		code := Execute([]string{"pr", "merge", "1", "--method", "fast-forward", "--yes", "--provider", "invalid", "--repo", "owner/repo"}, &stdout, &stderr)
+		if code != core.ExitUsage || !strings.Contains(stderr.String(), "merge, squash, or rebase") {
+			t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+	})
 }
 
 func TestCredentialUsesEnvironmentBeforeHostScopedKeyring(t *testing.T) {

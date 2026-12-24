@@ -89,14 +89,23 @@ func TestDifferentialCommandSurfaceAndCapabilities(t *testing.T) {
 			"pr.comment":         goEnvelope.Capabilities.Pulls,
 			"pr.ready":           goEnvelope.Capabilities.Pulls,
 			"pr.checkout":        goEnvelope.Capabilities.Pulls,
-			"pr.merge":           false,
+			"pr.merge":           goEnvelope.Capabilities.PullMerge,
+			"pr.close":           goEnvelope.Capabilities.PullClose,
 			"review.resolve":     false,
 			"release.create":     false,
 		}
 		for operation, want := range tsEnvelope.Capabilities {
+			if operation == "pr.merge" || operation == "pr.close" {
+				// The Go candidate has these gated operations; the active TypeScript
+				// CLI intentionally does not expose them.
+				continue
+			}
 			if got, ok := grouped[operation]; !ok || got != want {
 				t.Errorf("%s capability %s: Go=%v (known=%v), TypeScript=%v", provider, operation, got, ok, want)
 			}
+		}
+		if !goEnvelope.Capabilities.PullMerge || !goEnvelope.Capabilities.PullClose {
+			t.Errorf("Go %s capabilities must report gated pull-request mutations", provider)
 		}
 		assertToolMetadataIdentity(t, provider, tsFields["tool"], goFields["tool"])
 		tsProvider := runTypeScript(t, root, "--provider", provider, "--repo", "owner/repo", "provider")

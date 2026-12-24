@@ -86,7 +86,7 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 		if err != nil {
 			return err
 		}
-		caps := core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true}
+		caps := core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true, PullMerge: true, PullClose: true}
 		var repository any
 		if detectedRepo != "" {
 			repository = detectedRepo

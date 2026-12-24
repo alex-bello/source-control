@@ -141,7 +141,7 @@ exit code.
 
 | Go command | Provider method(s) | Successful JSON shape |
 | --- | --- | --- |
-| `capabilities --provider ID` | None today; flags are hard-coded in the CLI. | `{"provider":"ID","capabilities":{"repository":true,"auth":true,"labels":true,"issues":true,"pulls":true}}` |
+| `capabilities --provider ID` | None today; flags are hard-coded in the CLI. | `{"provider":"ID","capabilities":{"repository":true,"auth":true,"labels":true,"issues":true,"pulls":true,"pr_merge":true,"pr_close":true}}` |
 | `auth login --provider ID [--host HOST]` | `ValidateToken`; CLI reads the token from stdin and stores it in `CredentialStore`. | `provider`, `host`, `account`, `authenticated:true`. |
 | `auth status --provider ID [--host HOST]` | `ValidateToken` when a credential is found. | `provider`, `host`, `account`, `authenticated`, and `credential_source`; without a credential, `authenticated:false`. |
 | `auth logout --provider ID [--host HOST]` | None for provider APIs; CLI deletes from `CredentialStore` and reports any environment credential that remains. | `provider`, `host`, and either `authenticated:false` or `environment_credential_remains:true`, `credential_source`, and `authentication_validity:"unknown"`. |
@@ -166,6 +166,8 @@ exit code.
 | `pr create --base BRANCH --head BRANCH --title TEXT --body-file PATH [--draft] [--label NAME...]` | `CreatePullRequest` | `provider`, `operation:"pr.create"`, `repository`, `success:true`, `number`, `url`, `title`, `base`, `head`, `state:"open"`. |
 | `pr comment NUMBER --body-file PATH` | `CreatePullRequestComment` | `provider`, `operation:"pr.comment"`, `repository`, `number`, `success:true`, `url`. |
 | `pr ready NUMBER` | `MarkPullRequestReady`, then `GetPullRequest` to verify | `provider`, `operation:"pr.ready"`, `repository`, `number`, `success:true`, `url`. |
+| `pr merge NUMBER --method merge|squash|rebase --yes` | `PullRequestMutationsV1.MergePullRequest`, then `GetPullRequest` to verify | `provider`, `operation:"pr.merge"`, `repository`, `number`, `success:true`, `url`. Requires `SC_ALLOW_DESTRUCTIVE=1` and `--yes` before provider access. |
+| `pr close NUMBER --yes` | `PullRequestMutationsV1.ClosePullRequest`, then `GetPullRequest` to verify | `provider`, `operation:"pr.close"`, `repository`, `number`, `success:true`, `url`. Requires `SC_ALLOW_DESTRUCTIVE=1` and `--yes` before provider access. |
 | `pr checkout NUMBER` | `GetPullRequest` for verification; checkout itself is CLI/local Git work | `provider`, `operation:"pr.checkout"`, `repository`, `number`, `success:true`. |
 
 `--provider`, `--host`, and `--repo` are CLI routing/credential inputs, not

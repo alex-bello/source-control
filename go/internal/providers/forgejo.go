@@ -38,7 +38,7 @@ func (p *Forgejo) Identity() core.ProviderIdentity {
 }
 
 func (p *Forgejo) Capabilities(context.Context) (core.CapabilitySet, error) {
-	return core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true}, nil
+	return core.CapabilitySet{Repository: true, Auth: true, Labels: true, Issues: true, Pulls: true, PullMerge: true, PullClose: true}, nil
 }
 
 func (p *Forgejo) ValidateToken(context.Context) (string, error) {

@@ -48,6 +48,14 @@ type PullRequestEdit struct {
 	Body  *string
 }
 
+type PullRequestMergeMethod string
+
+const (
+	PullRequestMerge  PullRequestMergeMethod = "merge"
+	PullRequestSquash PullRequestMergeMethod = "squash"
+	PullRequestRebase PullRequestMergeMethod = "rebase"
+)
+
 // PullRequestsV1 groups pull-request operations separately so providers can
 // expose only the operations they actually support.
 type PullRequestsV1 interface {
@@ -60,4 +68,10 @@ type PullRequestsV1 interface {
 	GetPullRequestDiff(context.Context, string, string, int) (string, error)
 	ListPullRequestChecks(context.Context, string, string, int) ([]PullRequestCheck, error)
 	MarkPullRequestReady(context.Context, string, string, int) error
+}
+
+// PullRequestMutationsV1 exposes gated operations that can merge or close a PR.
+type PullRequestMutationsV1 interface {
+	MergePullRequest(context.Context, string, string, int, PullRequestMergeMethod) error
+	ClosePullRequest(context.Context, string, string, int) error
 }

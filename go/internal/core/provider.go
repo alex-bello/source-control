@@ -23,6 +23,8 @@ type CapabilitySet struct {
 	Labels     bool `json:"labels"`
 	Issues     bool `json:"issues"`
 	Pulls      bool `json:"pulls"`
+	PullMerge  bool `json:"pr_merge"`
+	PullClose  bool `json:"pr_close"`
 }
 
 // ProviderV1 is the versioned seam implemented by provider adapters. This
