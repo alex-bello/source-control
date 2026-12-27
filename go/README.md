@@ -11,8 +11,10 @@ Each binary is self-contained and does not require Node, npm, Go, `gh`, or
 `tea` at runtime. Git remains required for Git-native operations. Release
 artifacts are named `sc-<os>-<arch>` with `.exe` on Windows and include a
 SHA-256 checksum file. GitHub Actions publishes versioned releases only for
-`sc-v*` tags using `.github/workflows/release.yml`. The separate Windows smoke
-workflow runs CI checks and does not publish artifacts or releases.
+`v*` tags using `.github/workflows/release.yml`; the tag value is embedded as
+the CLI version and release titles keep the `sc vX.Y.Z` style. The separate
+Windows smoke workflow runs CI checks and does not publish artifacts or
+releases.
 
 Download the artifact matching your operating system and architecture, verify
 its checksum with `sha256sum -c <binary>.sha256` (on Windows use

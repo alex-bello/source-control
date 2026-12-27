@@ -26,8 +26,9 @@ CLI while preserving the caller’s working directory. Release binaries do not
 require Go at runtime. Git is required for Git-native operations.
 
 Windows runtime checks run in GitHub Actions. The Windows smoke workflow is
-CI-only. Versioned releases are created only for `sc-v*` tags by the separate
-release workflow; no `sc-go` release channel is used.
+CI-only. Versioned releases are created only for `v*` tags by the separate
+release workflow; the tag value is embedded as the CLI version, and release
+titles keep the `sc vX.Y.Z` style. No `sc-go` release channel is used.
 
 The Go provider and command contracts are documented in
 [go/PROVIDER_CONTRACT.md](go/PROVIDER_CONTRACT.md) and
