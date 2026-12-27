@@ -1,6 +1,6 @@
 .PHONY: run help version test vet build release-matrix clean
 
-BINARY ?= bin/sc-go
+BINARY ?= bin/sc
 ARGS ?=
 
 run:
@@ -25,10 +25,10 @@ build:
 release-matrix:
 	mkdir -p dist
 	@set -eu; for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do \
-		GOOS=$${target%/*}; GOARCH=$${target#*/}; name="sc-go-$$GOOS-$$GOARCH"; \
+		GOOS=$${target%/*}; GOARCH=$${target#*/}; name="sc-$$GOOS-$$GOARCH"; \
 		if [ "$$GOOS" = windows ]; then name="$$name.exe"; fi; \
 		GOOS=$$GOOS GOARCH=$$GOARCH CGO_ENABLED=0 go build -trimpath -o "dist/$$name" ./cmd/sc; \
-		shasum -a 256 "dist/$$name" > "dist/$$name.sha256"; \
+		(cd dist && shasum -a 256 "$$name" > "$$name.sha256"); \
 	done
 
 clean:

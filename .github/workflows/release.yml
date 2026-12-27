@@ -1,0 +1,100 @@
+name: Release sc
+
+on:
+  push:
+    tags: ["sc-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Test, build, and smoke-check Windows binary
+        working-directory: go
+        shell: pwsh
+        run: |
+          go test ./...
+          go vet ./...
+          New-Item -ItemType Directory -Force dist | Out-Null
+          go build -trimpath -o dist/sc.exe ./cmd/sc
+          $env:PATH = "$PWD\dist;$env:PATH"
+          .\dist\sc.exe --help | Out-Null
+          .\dist\sc.exe --version | Out-Null
+          $completionScript = .\dist\sc.exe completion powershell | Out-String
+          if (-not $completionScript.Contains("-CommandName 'sc'")) { throw 'PowerShell completion registration was not generated' }
+          $completionScript = $completionScript.Replace("-CommandName 'sc'", "-CommandName 'sc.exe'")
+          $completionPath = Join-Path $env:TEMP 'sc-completion.ps1'
+          Set-Content -Path $completionPath -Value $completionScript
+          . $completionPath
+          $completion = TabExpansion2 -InputScript 'sc.exe ' -CursorColumn 7
+          if (-not ($completion.CompletionMatches | Where-Object { $_.CompletionText -eq 'issue' })) { throw 'PowerShell completion did not return the issue command' }
+          sc.exe --help | Out-Null
+          sc.exe --version | Out-Null
+
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Build standalone binary and checksum
+        working-directory: go
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          version="${VERSION#sc-}"
+          name="sc-${GOOS}-${GOARCH}"
+          if [ "$GOOS" = windows ]; then name="${name}.exe"; fi
+          go build -trimpath -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=${version}" -o "dist/${name}" ./cmd/sc
+          (cd dist && sha256sum "$name" > "${name}.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: go/dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [windows-smoke, build]
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          gh release create "$VERSION" release-assets/* --title "sc ${VERSION#sc-}" --generate-notes

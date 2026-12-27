@@ -7,10 +7,12 @@ and [`internal/core/pulls.go`](internal/core/pulls.go) are the contract source; 
 adapters show current behavior. The CLI mapping below is included to connect
 adapter methods to observable commands.
 
-The TypeScript CLI has a separate native-tool contract documented in
-[`../references/command-contract.md`](../references/command-contract.md) and
+The public command contract is documented in
+[`../references/command-contract.md`](../references/command-contract.md), and
+the provider capability summary is in
 [`../references/capability-matrix.md`](../references/capability-matrix.md).
-Those documents are useful context, but they do not define the Go interfaces.
+The Go interfaces in this document define the implementation seam for both
+providers.
 
 ## Adapter shape
 

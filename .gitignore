@@ -14,3 +14,5 @@
 # Dependencies and build output
 node_modules/
 dist/
+go/bin/
+go/dist/

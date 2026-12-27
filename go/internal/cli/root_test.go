@@ -33,7 +33,7 @@ func TestHelpAndVersionDoNotLaunchNativeTools(t *testing.T) {
 		want string
 	}{
 		{args: []string{"--help"}, want: "Standalone source-control CLI"},
-		{args: []string{"--version"}, want: "sc-go version dev"},
+		{args: []string{"--version"}, want: "sc version dev"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := Execute(tc.args, &stdout, &stderr); code != 0 {

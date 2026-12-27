@@ -1,20 +1,14 @@
 {
   "name": "source-control",
   "private": true,
-  "description": "A reusable agent skill and TypeScript CLI for working with GitHub and Forgejo repositories, issues, and pull requests",
+  "description": "A standalone Go CLI for GitHub and Forgejo",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.legacy.json",
-    "sc:build": "node scripts/build.mjs",
-    "sc:dev": "bun src/cli.ts",
-    "test": "node --test tests/sc.test.mjs",
-    "validate": "pnpm run sdlc:validate-config -- .sdlc.yml && pnpm run typecheck && pnpm run test",
-    "sdlc:validate-config": "node scripts/sdlc/validate-config.mjs"
+    "sdlc:validate-config": "node scripts/sdlc/validate-config.mjs",
+    "go:test": "cd go && go test ./...",
+    "go:vet": "cd go && go vet ./...",
+    "validate": "pnpm run sdlc:validate-config -- .sdlc.yml && pnpm run go:test && pnpm run go:vet"
   },
   "engines": {
     "node": ">=18"
-  },
-  "devDependencies": {
-    "@types/node": "^22.20.5",
-    "typescript": "^7.0.2"
   }
 }

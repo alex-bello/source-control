@@ -235,7 +235,7 @@ func requireDestructiveOptIn(confirmed bool) error {
 	return nil
 }
 
-// pullRequestOutput preserves the normalized TypeScript CLI representation of
+// pullRequestOutput preserves the normalized command-contract representation of
 // mergeability, which is an enum string rather than the provider API boolean.
 type pullRequestOutput struct {
 	core.PullRequest

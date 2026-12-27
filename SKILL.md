@@ -1,74 +1,59 @@
 ---
 name: source-control
-version: 1.1.2
+version: 2.0.0
 description: Use Git for local source-control operations and one deterministic command interface for Forgejo and GitHub repository, issue, and pull-request operations. Use when an agent needs to inspect repository state, manage branches, list or view issues and pull requests, read comments or diffs, check CI, create, edit, or close an issue or pull request, comment, or check out a pull request.
 ---
 
 # Source control
 
-Use native `git` for operations built into Git. Use `scripts/sc` instead of
-constructing `tea`, `gh`, or HTTP API commands for provider-level operations.
-The wrapper detects Forgejo or GitHub, calls the corresponding CLI
-noninteractively, and returns normalized JSON.
+Use native `git` for operations built into Git. Use the Go-based `sc` CLI for
+provider operations; it calls GitHub and Forgejo APIs directly and returns
+normalized JSON. Installed users run the standalone `sc` binary. In a source
+checkout, `scripts/sc` is a Go-backed development wrapper and requires Go.
+Build the binary from the repository root with
+`go -C go build -o go/bin/sc ./cmd/sc`. The installed binary does not require
+Go, `gh`, or `tea` at runtime; Git is required for Git-native operations.
+`sc --help` and `sc --version` do not require provider configuration.
 
-The command implementation is maintained in `src/cli.ts`. `scripts/sc` is the
-generated Node-compatible bundle used by installed skills, so invoking it does
-not require Bun. From the repository root, `pnpm run sc:build` regenerates that
-bundle and produces a host-specific standalone executable at `dist/sc`. Use
-`pnpm run sc:dev -- <arguments>` to run the TypeScript source through Bun, or
-run `./dist/sc <arguments>` after building. The standalone executable still
-uses `git`, `gh`, and `tea` from `PATH` for repository and provider operations.
-Use `--help` and `--version` to inspect the CLI; both work without a provider
-configuration.
+`provider` and `capabilities` can detect GitHub or Forgejo from the current
+repository. Resource operations such as `issue view` and `pr list` require
+`--provider github|forgejo` and `--repo OWNER/NAME` on the operation.
 
 ## Prerequisites
 
-`sc` verifies the native tool for the provider in use before its first native
-call (`tea` for Forgejo, `gh` for GitHub; the other tool is never checked).
-
-| Tool | Minimum | Why |
-| --- | --- | --- |
-| `tea` | 0.15.0 | 0.14.1 `label list` omits org-level labels the repository inherits, so labels such as `status/committed` look missing |
-| `gh` | 2.57.0 | `auth status --active` was added in 2.57.0; `pr checks --json` needs 2.50.0 |
-
-A tool that is too old exits with code `9` and a message on stderr naming the
-tool, installed and required versions, the symptom, and the fix, for example:
-`sc: tea 0.14.1 is older than the minimum supported version 0.15.0: label list
-omits the org-level labels a repository inherits, so existing labels look
-missing. Fix: brew upgrade tea, or set SC_SKIP_VERSION_CHECK=1 to bypass this
-check`. Stdout stays empty. Upgrade the tool rather than working around it.
-`SC_SKIP_VERSION_CHECK=1` bypasses the check with a one-line warning; use it
-only knowingly, because results from an old tool can be silently incomplete.
-`sc provider`, `capabilities`, and `auth status` report the detected tool,
-version, and minimum.
+The CLI owns provider authentication. Use `sc auth login` to store a token in
+the operating system credential store, or provide `GITHUB_TOKEN`/`GH_TOKEN`
+for GitHub and `FORGEJO_TOKEN` for Forgejo. It does not import credentials
+from `gh` or `tea`.
 
 Git-native operations include status, diff, log, show, remotes, fetch, pull,
 push, branch creation/listing, switch/checkout, add, commit, merge, rebase,
-and tags. `scripts/sc` is for provider metadata and collaboration operations
+and tags. `sc` is for provider metadata and collaboration operations
 such as issues, labels, pull requests, checks, and comments.
 
-Use `scripts/sc issue edit <number> --add-label <name>` and
-`--remove-label <name>` for label mutations. Repeat either option for multiple
-labels; the wrapper translates these options to the native GitHub or Forgejo
-CLI syntax.
+Use `sc issue edit <number> --provider forgejo --repo OWNER/NAME
+--add-label <name>` and `--remove-label <name>` for label mutations. Repeat
+either option for multiple labels; the CLI validates requested label names
+before calling the provider API.
 
-Use `scripts/sc label delete --id <label-id>` to delete one repository label
-and `scripts/sc issue remove-label <number> --id <label-id>` to detach one
-label ID from an issue. Both commands resolve the complete label set in the
-same repository for reads and writes. Name-based native mutations require a
-unique exact name for the selected ID, and success is reported only after a
-follow-up read verifies the requested state. Name-based `issue edit` label
-mutations fail before writing when a name is ambiguous.
+Use `sc label delete --provider forgejo --repo OWNER/NAME --id <label-id>` to
+delete one repository label and `sc issue remove-label <number> --provider
+forgejo --repo OWNER/NAME --id <label-id>` to detach one label ID from an
+issue. Both commands resolve the complete label set in the same repository for
+reads and writes. Name-based mutations require a unique exact name for the
+selected ID, and success is reported only after a follow-up read verifies the
+requested state.
 
-Use `scripts/sc pr ready <number>` to promote a draft pull request. The
-provider-neutral operation maps to `gh pr ready <number>` on GitHub and
-`tea pulls edit <number> --ready` on Forgejo, then returns normalized provider,
-repository, pull-request number, success, and URL data. Call `sc pr view` after
-promotion and require `draft: false` before reporting approval.
+Use `sc pr ready <number> --provider forgejo --repo OWNER/NAME` to promote a
+draft pull request. The
+provider-neutral operation updates the pull request through the selected
+provider API, then returns normalized provider, repository, pull-request
+number, success, and URL data. Call `sc pr view` after promotion and require
+`draft: false` before reporting approval.
 
 ## Workflow
 
-1. Run `scripts/sc provider` from the repository.
+1. Run `sc provider` from the repository.
 2. Run the narrowest read command that answers the request.
 3. Read `references/command-contract.md` only when choosing arguments or
    interpreting failures.
@@ -82,11 +67,9 @@ promotion and require `draft: false` before reporting approval.
 
 ## Rules
 
-- Do not call `tea api`, `gh api`, `curl`, or provider MCP tools as a fallback.
-- Do not improvise a provider CLI command when `scripts/sc` reports an
+- Do not call provider APIs directly as a fallback when `sc` reports an
   unsupported operation. Explain the missing capability instead.
-- Prefer `--body-file` over inline bodies. The wrapper intentionally rejects
-  interactive input.
+- Prefer `--body-file` over inline bodies. The CLI rejects interactive input.
 - Output is scrubbed: values of environment variables with sensitive names
   (`*TOKEN*`, `*SECRET*`, `*PASSWORD*`, `*CREDENTIAL*`, `*PRIVATE_KEY*`, and
   whole-word `AUTH`), and `--body-file` contents, become `[redacted]`. Only
@@ -108,7 +91,7 @@ promotion and require `draft: false` before reporting approval.
 ## Verification
 
 Use Git to create and switch local branches, then push them with Git before
-using `scripts/sc pr create`. Pull-request checkout uses the existing
+using `sc pr create`. Pull-request checkout uses the existing
 `pr checkout` operation because it
 also fetches provider-hosted pull-request state.
 

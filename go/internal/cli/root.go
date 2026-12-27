@@ -22,9 +22,8 @@ import (
 // Version is set by release builds with -ldflags.
 var Version = "dev"
 
-// NewRootCommand builds the standalone Go command tree. Provider commands are
-// added in later migration steps; this root intentionally has no native CLI
-// dependencies.
+// NewRootCommand builds the standalone Go command tree. It has no native
+// provider CLI dependencies.
 func NewRootCommand(redactor *core.Redactor) *cobra.Command {
 	return NewRootCommandWithStore(redactor, providers.KeyringStore{})
 }
@@ -36,7 +35,7 @@ func NewRootCommandWithStore(redactor *core.Redactor, store core.CredentialStore
 		store = providers.KeyringStore{}
 	}
 	cmd := &cobra.Command{
-		Use:           "sc-go",
+		Use:           "sc",
 		Short:         "Standalone source-control CLI",
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -298,7 +297,6 @@ func addProviderCommands(root *cobra.Command, redactor *core.Redactor, store cor
 	_ = deleteCmd.MarkFlagRequired("id")
 	labels.AddCommand(list, create, deleteCmd)
 	root.AddCommand(labels)
-	addPullRequestCommands(root, redactor, store)
 }
 
 func providerToolMetadata(id core.ProviderID) map[string]any {
@@ -306,8 +304,8 @@ func providerToolMetadata(id core.ProviderID) map[string]any {
 	if id == core.ProviderForgejo {
 		tool, minimum = "tea", "0.15.0"
 	}
-	// The Go implementation makes direct API calls and does not depend on the
-	// native CLI, so its local version/support state is intentionally unknown.
+	// Keep the established tool identity fields for output compatibility; the
+	// standalone Go implementation does not report a local CLI version.
 	return map[string]any{"tool": tool, "version": nil, "minimum": minimum, "supported": nil}
 }
 

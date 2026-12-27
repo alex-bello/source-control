@@ -36,8 +36,8 @@ pnpm run validate
 pnpm run sdlc:validate-config -- .sdlc.yml
 ```
 
-Use PNPM for all project commands. `validate` currently checks `.sdlc.yml`;
-extend it with tests and linting as they are added to this repository.
+Use PNPM for root-level project scripts and Go for the CLI module.
+`pnpm run validate` checks `.sdlc.yml`, Go tests, and Go vet.
 
 Use `sdlc-wayfinder` for planning and requirements, `sdlc-design` for approved
 system design and work-item generation, `sdlc-orchestrate <work-item-id>` for

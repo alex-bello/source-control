@@ -1,7 +1,34 @@
 # source-control
 
-A reusable agent skill and active TypeScript CLI (`scripts/sc`) for working with GitHub and Forgejo repositories, issues, and pull requests. It provides consistent JSON output while using the native git, gh, and tea tools, and ships as a portable Node.js CLI.
+`sc` is a standalone Go CLI for working with GitHub and Forgejo repositories,
+issues, pull requests, labels, and releases. It makes provider API calls
+directly and normalizes output across both providers.
 
-The parallel standalone Go candidate is documented in [go/README.md](go/README.md).
-It runs as `sc-go` and does not replace the TypeScript command during the
-migration period.
+## Install
+
+Download the binary for your operating system and architecture from this
+repository’s GitHub Releases page. Verify it with the adjacent SHA-256 file,
+then place it on your `PATH`. Release assets are named
+`sc-<os>-<arch>` (`.exe` on Windows). See [go/README.md](go/README.md) for
+installation and authentication details.
+
+## Build from source
+
+```sh
+cd go
+go test ./...
+go build -o bin/sc ./cmd/sc
+./bin/sc --help
+```
+
+The repository’s `scripts/sc` development entry point builds and runs the Go
+CLI while preserving the caller’s working directory. Release binaries do not
+require Go at runtime. Git is required for Git-native operations.
+
+Windows runtime checks run in GitHub Actions. The Windows smoke workflow is
+CI-only. Versioned releases are created only for `sc-v*` tags by the separate
+release workflow; no `sc-go` release channel is used.
+
+The Go provider and command contracts are documented in
+[go/PROVIDER_CONTRACT.md](go/PROVIDER_CONTRACT.md) and
+[references/command-contract.md](references/command-contract.md).

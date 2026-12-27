@@ -1,37 +1,37 @@
 # Common workflows
 
-Build and run the standalone CLI from the repository root:
+Build and run the standalone Go CLI:
 
 ```sh
-pnpm run sc:build
-./dist/sc --help
-./dist/sc issue view 42
+(cd go && go test ./... && go build -o bin/sc ./cmd/sc)
+./go/bin/sc --help
+./go/bin/sc issue view 42 --provider forgejo --repo owner/project
 ```
 
-For development, run the TypeScript source through Bun. The installed skill
-continues to use the generated Node-compatible `scripts/sc` entry point:
+In a source checkout, `scripts/sc` builds and runs the Go CLI as a development
+wrapper. Installed users run `sc` from `PATH`:
 
 ```sh
-pnpm run sc:dev -- issue view 42
-scripts/sc issue view 42
+scripts/sc issue view 42 --provider forgejo --repo owner/project
+sc issue view 42 --provider forgejo --repo owner/project
 ```
 
 Inspect an issue without fetching unnecessary comments:
 
 ```sh
-scripts/sc issue view 42
+sc issue view 42 --provider forgejo --repo owner/project
 ```
 
 Read comments only when needed:
 
 ```sh
-scripts/sc issue comments 42
+sc issue comments 42 --provider forgejo --repo owner/project
 ```
 
 List labeled work consistently on either provider:
 
 ```sh
-scripts/sc --limit 50 issue list --state open --label "help wanted"
+sc issue list --provider forgejo --repo owner/project --limit 50 --state open --label "help wanted"
 ```
 
 Create and publish a local branch with Git:
@@ -44,7 +44,9 @@ git push -u origin codex/feature
 Create an issue from prepared text:
 
 ```sh
-scripts/sc issue create \
+sc issue create \
+  --provider forgejo \
+  --repo owner/project \
   --title "Document the deployment procedure" \
   --body-file /tmp/issue-body.md \
   --label documentation
@@ -53,21 +55,23 @@ scripts/sc issue create \
 Close an issue after confirming the requested external change:
 
 ```sh
-scripts/sc issue close 42
+sc issue close 42 --provider forgejo --repo owner/project
 ```
 
 Inspect a pull request:
 
 ```sh
-scripts/sc pr view 17
-scripts/sc pr diff 17
-scripts/sc pr checks 17
+sc pr view 17 --provider forgejo --repo owner/project
+sc pr diff 17 --provider forgejo --repo owner/project
+sc pr checks 17 --provider forgejo --repo owner/project
 ```
 
 Open a pull request after the branch has been pushed:
 
 ```sh
-scripts/sc pr create \
+sc pr create \
+  --provider forgejo \
+  --repo owner/project \
   --base main \
   --head codex/source-control \
   --title "feat: add normalized source-control workflow" \
