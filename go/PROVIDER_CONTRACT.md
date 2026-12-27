@@ -188,7 +188,7 @@ contract does not settle the behavior marked as a gap.
 
 | Area | Current behavior / gap |
 | --- | --- |
-| Capabilities | `CapabilitySet` exposes eight booleans for repository, auth, labels, issues, pull requests, pull-request merge, pull-request close, and release creation. Both adapters currently return all `true`, and Go `capabilities` does not call `Capabilities` at all. |
+| Capabilities | `CapabilitySet` exposes eight broad booleans for repository, auth, labels, issues, pull requests, pull-request merge, pull-request close, and provider release creation. Both built-in adapters return all eight as `true`. The CLI currently reports the same broad set from a hard-coded value and adds `details.scoped_labels` plus `details.list_limits` (default 30, maximum 100); it does not derive output from the selected adapter. Both adapters implement the merge/close operations added in #53 and release creation added in #54. |
 | Optional operation groups | The CLI checks whether the adapter implements the whole issue, pull-request, or release interface. There is no per-method capability declaration. |
 | Pagination | Issue and issue-comment methods accept `IssueFilter`; PR list takes only a state string; PR comments and labels have no filter argument. Adapters pick page sizes and generally traverse pages internally. The meaning of `Limit` as maximum result count versus page size is not formalized. |
 | Context cancellation | GitHub calls generally pass `ctx`. Several Forgejo SDK methods ignore the supplied context because the SDK methods do not accept one. Forgejo pull-request comments use a context-aware HTTP request. Do not assume uniform cancellation from the interface alone. |

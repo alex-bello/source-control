@@ -115,12 +115,26 @@ labels attached to the issue after the change.
 
 The TypeScript implementation and installed `scripts/sc` entry point remain
 the active command during this parallel-development phase. The Go binary is a
-separate candidate; users should keep both available. Cutover requires the
-compatibility, authentication, installation, and supported-platform release
-gates to pass and receive explicit approval. To roll back after an approved
-cutover, restore the prior TypeScript entry point and keep the Go binary
-available for diagnosis; do not delete TypeScript sources or bundles until
-rollback is no longer needed.
+separate candidate named `sc-go`; it does not replace `scripts/sc` or the
+command used by the source-control skill. Keep both available until cutover is
+approved.
+
+The cutover gate remains open. Work item
+[#30](https://git.dageniusal.top/operator/source-control/issues/30) records
+that the installed command has not switched to Go and still requires separate
+cutover approval. Its compatibility pull request
+[#38](https://git.dageniusal.top/operator/source-control/pulls/38) is merged.
+That merge completed the compatibility work, but it did not perform the
+installed-command cutover. The PR records that the Windows cross-build passed
+while Windows runtime and PowerShell completion checks remain unverified
+because no Windows runtime or Forgejo Actions runners are available. A
+cross-build alone does not pass those gates.
+
+Cutover requires verified compatibility, authentication, installation, and
+supported-platform evidence, followed by explicit approval. If a future
+approved cutover needs rollback, restore the prior TypeScript `scripts/sc`
+entry point and keep the Go binary available for diagnosis. Do not delete
+TypeScript sources or bundles until rollback is no longer needed.
 
 After cutover, users must authenticate again with `sc-go auth login`: existing
 `gh`/`tea` credentials are not imported. Verify credentials with `sc-go auth
