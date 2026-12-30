@@ -12,6 +12,9 @@ then place it on your `PATH`. Release assets are named
 `sc-<os>-<arch>` (`.exe` on Windows). See [go/README.md](go/README.md) for
 installation and authentication details.
 
+Windows x64 contributors can test the [per-user MSI](go/README.md#windows-msi-rehearsal)
+in CI. Public releases still ship the standalone binary.
+
 ## Build from source
 
 ```sh
