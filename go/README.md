@@ -65,6 +65,11 @@ Invoke-Item -LiteralPath $msi
 The installer writes `%LOCALAPPDATA%\Programs\sc\sc.exe` and appends that
 directory to your user PATH only if absent. If a manual copy occupies the
 destination, inspect it and move it to a safe location before retrying.
+If you replaced an installed copy by hand, upgrades and removal stop when
+the executable differs from the recorded SHA-256. Move the replacement to
+a safe folder, restore the original verified executable for the installed
+tag, then retry. Keep manual copies outside the managed directory.
+
 Install a newer verified MSI as the same user to upgrade. A failed upgrade
 should restore the prior version. Check it before retrying. If recovery is
 needed, remove **Source Control CLI** in **Settings → Apps → Installed apps**
