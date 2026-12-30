@@ -14,7 +14,10 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Assert-True([bool] $Condition, [string] $Reason) {
-    if (-not $Condition) { throw $Reason }
+    if (-not $Condition) {
+        if ($TestUser) { exit $MyInvocation.ScriptLineNumber }
+        throw $Reason
+    }
 }
 
 function Get-MsiVersion([string] $Value) {
@@ -24,14 +27,14 @@ function Get-MsiVersion([string] $Value) {
 }
 
 function Test-Credential([string] $Target) {
-    $found = cmdkey.exe /list
+    $found = cmdkey.exe "/list:$Target" 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'Credential lookup failed' }
-    return ($found -join ' ').Contains($Target)
+    return ($found -join "`n") -cmatch ('(?m)(?:^|\s)(?:LegacyGeneric:target=)?' + [regex]::Escape($Target) + '\s*$')
 }
 
 function New-FixtureCredential([string] $Target) {
     # This is literal dummy data, never a GitHub or Forgejo token.
-    cmdkey.exe "/generic:$Target" /user:fixture /pass:fixture | Out-Null
+    cmdkey.exe "/generic:$Target" /user:fixture /pass:fixture 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not seed dummy Windows credential' }
     Assert-True (Test-Credential $Target) 'Could not find seeded credential'
 }
@@ -72,7 +75,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Runner') {
         Assert-True ($child.ExitCode -eq 0) "MSI lifecycle failed at child script line $($child.ExitCode)"
         "Windows AMD64 per-user MSI $PreviousTag -> $Tag ($older -> $current): passed clean install, fresh shells, conflict, rollback, upgrade, downgrade rejection, PATH ownership, removal and credential cleanup." >> $env:GITHUB_STEP_SUMMARY
     } finally {
-        cmdkey.exe "/delete:$sentinel" | Out-Null
+        cmdkey.exe "/delete:$sentinel" 2>$null | Out-Null
         Remove-LocalUser -SID $account.SID
         if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     }
@@ -134,6 +137,7 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
     $owner = Get-ItemProperty $marker
     Assert-True ($owner.InstallDir.TrimEnd('\') -eq $destination -and $owner.PathOwned -eq $Owned) 'Incorrect installation or PATH ownership'
     Assert-True ((Get-Acl $exe).Owner -eq $identity.Name) 'Expected current-user file ownership'
+    Assert-True ($owner.PayloadSHA256 -ceq (Get-FileHash $exe).Hash) 'Unexpected payload ownership digest'
     $version = & $exe --version
     Assert-True ($LASTEXITCODE -eq 0 -and $version -ceq "sc version $ExpectedTag") 'Installed version mismatch'
     return $product.PSChildName
@@ -141,7 +145,7 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
 
 function Assert-Removed([string] $ExpectedPath) {
     Assert-True (@(Get-Products).Count -eq 0 -and -not (Test-Path $exe)) 'Installed product remains'
-    Assert-True (-not (Get-ItemProperty $marker -Name InstallDir, PathOwned -ErrorAction SilentlyContinue)) 'Stale installer ownership'
+    Assert-True (-not (Get-ItemProperty $marker -Name InstallDir, PathOwned, PayloadSHA256 -ErrorAction SilentlyContinue)) 'Stale installer ownership'
     Assert-True ((Get-UserPath) -ceq $ExpectedPath) 'Uninstall changed unrelated PATH entries'
     Assert-True ([Environment]::GetEnvironmentVariable('Path','Machine') -ceq $machinePath) 'Machine PATH changed'
 }
@@ -203,6 +207,24 @@ Assert-True ((Get-Content -Raw $exe) -ceq 'unmanaged') 'Unmanaged executable ove
 Remove-Item $exe
 Assert-Removed $baseline
 
+# A failure after PATH was appended must restore the exact value and type.
+$rollback = "$PSScriptRoot\rollback.msi"
+$failure = 'Intentional failure after staging the test payload.'
+$literal = '%LOCALAPPDATA%\Programs\sc'
+$environmentKey.SetValue('Path', $literal, [Microsoft.Win32.RegistryValueKind]::String)
+Invoke-Msi $rollback $failure
+Assert-Removed $literal
+Assert-True ($environmentKey.GetValueKind('Path') -eq 'String') 'Rollback changed PATH type'
+
+# REG_SZ does not expand variables. The literal entry cannot resolve sc.exe.
+Invoke-Msi $latest
+$code = Assert-Installed $current $Tag 1
+Assert-True ((Get-UserPath) -ceq "$literal;$destination" -and $environmentKey.GetValueKind('Path') -eq 'String') 'Literal PATH treated as expanded'
+Invoke-Msi $code
+Assert-Removed $literal
+Assert-True ($environmentKey.GetValueKind('Path') -eq 'String') 'Removal changed PATH type'
+
+Set-UserPath $baseline
 Invoke-Msi $previous
 $previousCode = Assert-Installed $older $PreviousTag 1
 $oldHash = (Get-FileHash $exe).Hash
@@ -218,7 +240,24 @@ New-FixtureCredential $forgejo
 
 $extra = "$env:USERPROFILE\additional"
 Set-UserPath "$managed;$extra"
-Invoke-Msi "$PSScriptRoot\rollback.msi" 'Intentional failure after staging the test payload.'
+# Replace a managed executable with a manual copy. Do not execute it.
+$backup = Join-Path $env:TEMP 'managed-backup.exe'
+Move-Item -LiteralPath $exe -Destination $backup
+Copy-Item -LiteralPath "$PSScriptRoot\standalone.exe" -Destination $exe
+foreach ($attempt in @($previousCode, $latest)) {
+    Invoke-Msi $attempt "Unmanaged destination: $exe"
+    Assert-True ((Get-FileHash $exe).Hash -eq $originalHash) 'Manual replacement changed'
+    $registered = @(Get-Products)
+    Assert-True ($registered.Count -eq 1 -and $registered[0].PSChildName -eq $previousCode) 'Conflict changed product registration'
+    $state = Get-ItemProperty $marker
+    Assert-True ($state.PayloadSHA256 -eq $oldHash -and $state.PathOwned -eq 1) 'Conflict changed ownership'
+    Assert-True ((Get-UserPath) -ceq "$managed;$extra") 'Conflict changed PATH'
+    Assert-Retained
+}
+Move-Item -LiteralPath $backup -Destination $exe -Force
+$null = Assert-Installed $older $PreviousTag 1
+
+Invoke-Msi $rollback $failure
 Assert-True ((Assert-Installed $older $PreviousTag 1) -eq $previousCode) 'Rollback lost previous product'
 Assert-True ((Get-FileHash $exe).Hash -eq $oldHash -and (Get-UserPath) -ceq "$managed;$extra") 'Rollback changed binary or PATH'
 Assert-Retained
@@ -249,15 +288,15 @@ Assert-Retained
 # Opt in to cleanup while installed, as the owning user. The Go CLI has no
 # on-disk config directory. Neither logout nor removal owns other app files.
 $env:GITHUB_TOKEN = 'fixture'
-& $exe auth logout --provider github | Out-Null
+& $exe auth logout --provider github 2>$null | Out-Null
 Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Credential $github) -and (Test-Credential $forgejo)) 'GitHub cleanup was not isolated'
 Assert-True ($env:GITHUB_TOKEN -ceq 'fixture') 'Environment changed'
 Remove-Item Env:GITHUB_TOKEN
-$status = & $exe auth status --provider github
+$status = & $exe auth status --provider github 2>$null
 Assert-True ($LASTEXITCODE -eq 0 -and ($status | ConvertFrom-Json).authenticated -eq $false) 'GitHub credential remains'
-& $exe auth logout --provider forgejo --host https://fixture.invalid | Out-Null
+& $exe auth logout --provider forgejo --host https://fixture.invalid 2>$null | Out-Null
 Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Credential $forgejo)) 'Forgejo cleanup failed'
-$status = & $exe auth status --provider forgejo --host https://fixture.invalid
+$status = & $exe auth status --provider forgejo --host https://fixture.invalid 2>$null
 Assert-True ($LASTEXITCODE -eq 0 -and ($status | ConvertFrom-Json).authenticated -eq $false) 'Forgejo credential remains'
 Invoke-Msi $code
 Assert-Removed $existing
