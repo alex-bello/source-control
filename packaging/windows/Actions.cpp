@@ -3,6 +3,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <msiquery.h>
+#include <bcrypt.h>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -35,18 +37,65 @@ static void set(MSIHANDLE session, const wchar_t* name, const wstring& value) {
     if (result != ERROR_SUCCESS) throw result;
 }
 
-static wstring normalize(wstring dir) {
+static wstring normalize(wstring dir, DWORD type) {
     const auto start = dir.find_first_not_of(L" \t\"");
     if (start == wstring::npos) return {};
     dir = dir.substr(start, dir.find_last_not_of(L" \t\"") - start + 1);
-    DWORD size = ExpandEnvironmentStringsW(dir.c_str(), nullptr, 0);
-    wstring expanded(size, 0);
-    if (!size || ExpandEnvironmentStringsW(dir.c_str(), expanded.data(), size) != size)
-        throw ERROR_INVALID_DATA;
-    expanded.resize(size - 1);
-    for (auto& ch : expanded) if (ch == L'/') ch = L'\\';
-    while (!expanded.empty() && expanded.back() == L'\\') expanded.pop_back();
-    return expanded;
+    if (type == REG_EXPAND_SZ) {
+        DWORD size = ExpandEnvironmentStringsW(dir.c_str(), nullptr, 0);
+        wstring expanded(size, 0);
+        if (!size || ExpandEnvironmentStringsW(dir.c_str(), expanded.data(), size) != size)
+            throw ERROR_INVALID_DATA;
+        expanded.resize(size - 1);
+        dir = std::move(expanded);
+    }
+    for (auto& ch : dir) if (ch == L'/') ch = L'\\';
+    while (!dir.empty() && dir.back() == L'\\') dir.pop_back();
+    return dir;
+}
+
+static wstring marker(const wchar_t* name) {
+    std::vector<wchar_t> data(32768);
+    DWORD bytes = static_cast<DWORD>(data.size() * sizeof(wchar_t));
+    if (RegGetValueW(HKEY_CURRENT_USER, stateKey, name, RRF_RT_REG_SZ,
+                     nullptr, data.data(), &bytes) != ERROR_SUCCESS) return {};
+    wstring value = data.data();
+    if (bytes != (value.size() + 1) * sizeof(wchar_t)) return {};
+    return value;
+}
+
+// An MSI registration alone does not make a manual replacement ours.
+// Hash the actual file without following a link or opening it for execution.
+static bool matchesPayload(const wstring& file) {
+    const auto expected = marker(L"PayloadSHA256");
+    if (expected.size() != 64) return false;
+    HANDLE rawFile = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                 OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (rawFile == INVALID_HANDLE_VALUE) return false;
+    std::unique_ptr<void, decltype(&CloseHandle)> handle(rawFile, CloseHandle);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle.get(), &info) || info.nNumberOfLinks != 1 ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return false;
+
+    BCRYPT_HASH_HANDLE rawHash = nullptr;
+    if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &rawHash, nullptr, 0, nullptr, 0, 0) < 0) return false;
+    std::unique_ptr<void, decltype(&BCryptDestroyHash)> hash(rawHash, BCryptDestroyHash);
+    BYTE buffer[16384];
+    DWORD count = 0;
+    do {
+        if (!ReadFile(handle.get(), buffer, sizeof(buffer), &count, nullptr)) return false;
+        if (count && BCryptHashData(hash.get(), buffer, count, 0) < 0) return false;
+    } while (count);
+
+    BYTE digest[32];
+    if (BCryptFinishHash(hash.get(), digest, sizeof(digest), 0) < 0) return false;
+    constexpr wchar_t hex[] = L"0123456789ABCDEF";
+    wstring actual;
+    for (auto byte : digest) {
+        actual += hex[byte >> 4];
+        actual += hex[byte & 15];
+    }
+    return actual == expected;
 }
 
 struct UserPath {
@@ -80,7 +129,7 @@ static UserPath editPath(UserPath path, const wstring& dir, bool removing, bool&
         const auto end = path.value.find(L';', start);
         auto entry = path.value.substr(start, end - start);
         if (entry == dir) exact = start;
-        if (CompareStringOrdinal(normalize(entry).c_str(), -1, dir.c_str(), -1, TRUE) == CSTR_EQUAL)
+        if (CompareStringOrdinal(normalize(entry, path.type).c_str(), -1, dir.c_str(), -1, TRUE) == CSTR_EQUAL)
             found = true;
         if (end == wstring::npos) break;
         start = end + 1;
@@ -109,9 +158,20 @@ extern "C" __declspec(dllexport) UINT __stdcall PlanPath(MSIHANDLE session) {
         if (dir.empty() || dir.back() != L'\\' || dir.find(L';') != wstring::npos)
             return fail(session, L"Cannot add this install directory to PATH: " + dir);
 
+        const auto directory = dir.substr(0, dir.size() - 1);
+        DWORD directoryAttrs = GetFileAttributesW(directory.c_str());
+        if (directoryAttrs == INVALID_FILE_ATTRIBUTES) {
+            DWORD error = GetLastError();
+            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+                return fail(session, L"Cannot inspect " + directory + L". Check access and retry.");
+        } else if (!(directoryAttrs & FILE_ATTRIBUTE_DIRECTORY) || (directoryAttrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            return fail(session, L"Unsafe install directory: " + directory + L". Move it aside before retrying.");
+        }
+
         DWORD ownedValue = 0, bytes = sizeof(ownedValue);
         bool managed = (!property(session, L"Installed").empty() ||
                         !property(session, L"WIX_UPGRADE_DETECTED").empty()) &&
+            marker(L"InstallDir") == dir &&
             RegGetValueW(HKEY_CURRENT_USER, stateKey, L"PathOwned", RRF_RT_REG_DWORD,
                          nullptr, &ownedValue, &bytes) == ERROR_SUCCESS;
 
@@ -121,7 +181,7 @@ extern "C" __declspec(dllexport) UINT __stdcall PlanPath(MSIHANDLE session) {
             DWORD error = GetLastError();
             if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
                 return fail(session, L"Cannot inspect " + file + L". Check access and retry.");
-        } else if (!managed || (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+        } else if (!managed || !matchesPayload(file)) {
             return fail(session, L"Unmanaged destination: " + file + L". Move it aside before retrying.");
         }
 

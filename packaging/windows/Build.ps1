@@ -37,13 +37,13 @@ try {
     @"
 @echo off
 call "%SC_VCVARS%" || exit /b 1
-cl /nologo /std:c++17 /EHsc /O2 /W4 /MT /LD /DUNICODE /D_UNICODE $flags Actions.cpp msi.lib advapi32.lib user32.lib /link /OUT:Actions.dll
+cl /nologo /std:c++17 /EHsc /O2 /W4 /MT /LD /DUNICODE /D_UNICODE $flags Actions.cpp msi.lib advapi32.lib user32.lib bcrypt.lib /link /OUT:Actions.dll
 "@ | Set-Content -LiteralPath compile.cmd -Encoding ascii
     & .\compile.cmd
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build MSI actions.' }
 
     wix build -arch x64 -pdbtype none -d "Version=$Version" -d "Tag=$Tag" -d "ProductCode=$productCode" `
-        -d "Binary=$Binary" -d "Actions=$PWD\Actions.dll" -d "TestRollback=$([int]$TestRollback.IsPresent)" `
+        -d "PayloadSHA256=$expected" -d "Binary=$Binary" -d "Actions=$PWD\Actions.dll" -d "TestRollback=$([int]$TestRollback.IsPresent)" `
         "$PSScriptRoot\Installer.wxs" -o package.msi
     if ($LASTEXITCODE -ne 0) { throw 'WiX build failed.' }
 

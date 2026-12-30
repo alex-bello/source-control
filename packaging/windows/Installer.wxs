@@ -17,6 +17,7 @@
           <File Id="Executable" Name="sc.exe" Source="$(var.Binary)" />
           <RegistryKey Root="HKCU" Key="Software\SourceControlCLI\Installer">
             <RegistryValue Name="InstallDir" Type="string" Value="[InstallDir]" KeyPath="yes" />
+            <RegistryValue Name="PayloadSHA256" Type="string" Value="$(var.PayloadSHA256)" />
             <RegistryValue Name="PathOwned" Type="integer" Value="[PathOwned]" />
           </RegistryKey>
           <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
