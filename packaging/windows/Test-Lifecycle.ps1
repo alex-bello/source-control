@@ -1,0 +1,264 @@
+# Run only on a fresh GitHub-hosted Windows x64 VM. The elevated job stages
+# read-only fixtures; installation, credential checks and removal run as a
+# separate, unprivileged local user with its own profile.
+[CmdletBinding(DefaultParameterSetName = 'Runner')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'Runner')] [string] $Package,
+    [Parameter(Mandatory, ParameterSetName = 'Runner')] [string] $PreviousPackage,
+    [Parameter(Mandatory, ParameterSetName = 'Runner')] [string] $RollbackPackage,
+    [Parameter(Mandatory, ParameterSetName = 'Runner')] [string] $Binary,
+    [Parameter(Mandatory)] [string] $Tag,
+    [Parameter(Mandatory)] [string] $PreviousTag,
+    [Parameter(Mandatory, ParameterSetName = 'User')] [string] $TestUser
+)
+$ErrorActionPreference = 'Stop'
+
+function Assert-True([bool] $Condition, [string] $Reason) {
+    if (-not $Condition) { throw $Reason }
+}
+
+function Get-MsiVersion([string] $Value) {
+    if ($Value -notmatch '^v(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$') { throw 'Invalid fixture tag' }
+    $rank = if ($Matches[4]) { [int] $Matches[4] } else { 99 }
+    return [version] "$($Matches[1]).$($Matches[2]).$(100 * [int] $Matches[3] + $rank)"
+}
+
+function Test-Credential([string] $Target) {
+    $found = cmdkey.exe /list
+    if ($LASTEXITCODE -ne 0) { throw 'Credential lookup failed' }
+    return ($found -join ' ').Contains($Target)
+}
+
+function New-FixtureCredential([string] $Target) {
+    # This is literal dummy data, never a GitHub or Forgejo token.
+    cmdkey.exe "/generic:$Target" /user:fixture /pass:fixture | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not seed dummy Windows credential' }
+    Assert-True (Test-Credential $Target) 'Could not find seeded credential'
+}
+
+$current = Get-MsiVersion $Tag
+$older = Get-MsiVersion $PreviousTag
+Assert-True ($older -lt $current) 'Expected strictly increasing MSI versions'
+Assert-True ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64' -and [Environment]::Is64BitProcess) 'Native AMD64 required'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$admin = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if ($PSCmdlet.ParameterSetName -eq 'Runner') {
+    Assert-True ($admin -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') 'Use a disposable hosted Windows runner'
+    $user = 'scmsi' + [guid]::NewGuid().ToString('N').Substring(0, 10)
+    $stage = Join-Path $env:ProgramData $user
+    $secret = ConvertTo-SecureString ([guid]::NewGuid().ToString('N') + 'Z!7') -AsPlainText -Force
+    $account = New-LocalUser -Name $user -Password $secret
+    $sentinel = "source-control:github@https://$user.invalid"
+    try {
+        if ($account.SID.Value -notin (Get-LocalGroupMember -SID 'S-1-5-32-545').SID.Value) {
+            Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account
+        }
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        icacls.exe $stage /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*$($account.SID):(OI)(CI)RX" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to isolate test inputs' }
+        Copy-Item -LiteralPath $PSCommandPath -Destination "$stage\check.ps1"
+        Copy-Item -LiteralPath $Package -Destination "$stage\current.msi"
+        Copy-Item -LiteralPath $PreviousPackage -Destination "$stage\older.msi"
+        Copy-Item -LiteralPath $RollbackPackage -Destination "$stage\rollback.msi"
+        Copy-Item -LiteralPath $Binary -Destination "$stage\standalone.exe"
+        New-FixtureCredential $sentinel
+        $credential = [pscredential]::new("$env:COMPUTERNAME\$user", $secret)
+        $child = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Credential $credential -LoadUserProfile -WorkingDirectory $stage -PassThru -Wait -ArgumentList @(
+            '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}\check.ps1"' -f $stage),
+            '-TestUser', $user, '-Tag', $Tag, '-PreviousTag', $PreviousTag
+        )
+        Assert-True (Test-Credential $sentinel) 'Another user credential was removed'
+        Assert-True ($child.ExitCode -eq 0) "MSI lifecycle failed at child script line $($child.ExitCode)"
+        "Windows AMD64 per-user MSI $PreviousTag -> $Tag ($older -> $current): passed clean install, fresh shells, conflict, rollback, upgrade, downgrade rejection, PATH ownership, removal and credential cleanup." >> $env:GITHUB_STEP_SUMMARY
+    } finally {
+        cmdkey.exe "/delete:$sentinel" | Out-Null
+        Remove-LocalUser -SID $account.SID
+        if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    }
+    return
+}
+
+# Report just the failed line to the outer runner, never MSI logs or credentials.
+trap {
+    if ($PSCmdlet.ParameterSetName -eq 'User') { exit $_.InvocationInfo.ScriptLineNumber }
+    break
+}
+Assert-True (-not $admin -and $TestUser -cmatch '^scmsi[a-f0-9]{10}$' -and $identity.Name -eq "$env:COMPUTERNAME\$TestUser") 'Expected the disposable standard user'
+Remove-Item Env:GITHUB_TOKEN, Env:GH_TOKEN, Env:FORGEJO_TOKEN -ErrorAction SilentlyContinue
+$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
+$env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
+$env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
+Assert-True ((Split-Path $env:USERPROFILE -Leaf) -eq $TestUser) 'Wrong profile loaded'
+$env:TEMP = $env:TMP = Join-Path $env:LOCALAPPDATA 'Temp'
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+Set-Location $env:TEMP
+$destination = Join-Path $env:LOCALAPPDATA 'Programs\sc'
+$exe = Join-Path $destination 'sc.exe'
+$marker = 'HKCU:\Software\SourceControlCLI\Installer'
+$originalHash = (Get-FileHash "$PSScriptRoot\standalone.exe").Hash
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+$env:Path = $machinePath
+$environmentKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+$uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+
+function Get-UserPath {
+    return $environmentKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+}
+
+function Set-UserPath([string] $Value) {
+    $environmentKey.SetValue('Path', $Value, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+}
+
+function Get-Products {
+    Get-ChildItem $uninstall -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DisplayName') -eq 'Source Control CLI' }
+}
+
+function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
+    $log = Join-Path $env:TEMP 'installation.log'
+    $mode = if ($InputFile.StartsWith('{')) { '/x' } else { '/i' }
+    $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "$mode ""$InputFile"" /qn /norestart /L*v ""$log"""
+    if ($Failure) {
+        Assert-True ($process.ExitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)) "Expected installer failure at $Failure"
+    } else {
+        Assert-True ($process.ExitCode -eq 0) "$mode $InputFile returned $($process.ExitCode)"
+    }
+}
+
+function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Owned) {
+    $products = @(Get-Products)
+    Assert-True ($products.Count -eq 1) 'Expected exactly one Installed apps registration'
+    $product = $products[0]
+    Assert-True ($product.GetValue('DisplayVersion') -eq $Expected.ToString()) 'Unexpected Installed apps version'
+    Assert-True ($product.GetValue('UninstallString').Contains($product.PSChildName)) 'No registered MSI removal command'
+    $owner = Get-ItemProperty $marker
+    Assert-True ($owner.InstallDir.TrimEnd('\') -eq $destination -and $owner.PathOwned -eq $Owned) 'Incorrect installation or PATH ownership'
+    Assert-True ((Get-Acl $exe).Owner -eq $identity.Name) 'Expected current-user file ownership'
+    $version = & $exe --version
+    Assert-True ($LASTEXITCODE -eq 0 -and $version -ceq "sc version $ExpectedTag") 'Installed version mismatch'
+    return $product.PSChildName
+}
+
+function Assert-Removed([string] $ExpectedPath) {
+    Assert-True (@(Get-Products).Count -eq 0 -and -not (Test-Path $exe)) 'Installed product remains'
+    Assert-True (-not (Get-ItemProperty $marker -Name InstallDir, PathOwned -ErrorAction SilentlyContinue)) 'Stale installer ownership'
+    Assert-True ((Get-UserPath) -ceq $ExpectedPath) 'Uninstall changed unrelated PATH entries'
+    Assert-True ([Environment]::GetEnvironmentVariable('Path','Machine') -ceq $machinePath) 'Machine PATH changed'
+}
+
+function Test-FreshShells {
+    # Windows ships System32\sc.exe. Resolve the installed copy explicitly
+    # before using a session-local override, leaving persisted PATH untouched.
+    $env:Path = $machinePath + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    $probe = @'
+$apps = @(Get-Command sc.exe -All -CommandType Application | Select-Object -ExpandProperty Source)
+if ($apps -notcontains "$env:SystemRoot\System32\sc.exe" -or $apps -notcontains "$env:LOCALAPPDATA\Programs\sc\sc.exe") { exit 1 }
+$env:Path = "$env:LOCALAPPDATA\Programs\sc;$env:Path"
+if ((Get-Command sc.exe).Source -ne "$env:LOCALAPPDATA\Programs\sc\sc.exe") { exit 2 }
+sc.exe --help | Out-Null
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+sc.exe --version
+exit $LASTEXITCODE
+'@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
+    $version = powershell.exe -NoProfile -NonInteractive -EncodedCommand $encoded
+    Assert-True ($LASTEXITCODE -eq 0 -and $version -ceq "sc version $Tag") 'Fresh PowerShell resolution failed'
+    $cmd = Join-Path $env:TEMP 'resolve.cmd'
+    @'
+@echo off
+where.exe sc.exe | findstr.exe /i /l /x /c:"%LOCALAPPDATA%\Programs\sc\sc.exe" >nul || exit /b 1
+set "PATH=%LOCALAPPDATA%\Programs\sc;%PATH%"
+for %%i in (sc.exe) do if /i not "%%~$PATH:i"=="%LOCALAPPDATA%\Programs\sc\sc.exe" exit /b 2
+sc.exe --help >nul || exit /b 3
+sc.exe --version
+'@ | Set-Content -Encoding Ascii -LiteralPath $cmd
+    $version = cmd.exe /d /c resolve.cmd
+    Assert-True ($LASTEXITCODE -eq 0 -and $version -ceq "sc version $Tag") 'Fresh cmd resolution failed'
+}
+
+function Assert-Retained {
+    Assert-True ((Get-Content -Raw $unrelated) -ceq 'keep') 'Unrelated file changed'
+    Assert-True ((Get-FileHash "$PSScriptRoot\standalone.exe").Hash -ceq $originalHash) 'Manual copy changed'
+    Assert-True ((Get-Content -Raw $settings) -ceq 'retain') 'User data changed'
+    Assert-True (Test-Credential $github) 'Stored GitHub fixture was lost'
+    Assert-True (Test-Credential $forgejo) 'Stored Forgejo fixture was lost'
+}
+
+$latest = "$PSScriptRoot\current.msi"
+$previous = "$PSScriptRoot\older.msi"
+$inspector = New-Object -ComObject WindowsInstaller.Installer
+foreach ($msi in @($latest, $previous, "$PSScriptRoot\rollback.msi")) {
+    $summary = $inspector.SummaryInformation($msi, 0)
+    Assert-True ($summary.Property(7) -match '^x64;') 'MSI SummaryInformation does not declare x64'
+    [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary)
+}
+$baseline = "$env:USERPROFILE\bin"
+Set-UserPath $baseline
+New-Item -ItemType Directory $destination | Out-Null
+$unrelated = Join-Path $destination 'unrelated.txt'
+[IO.File]::WriteAllText($unrelated, 'keep')
+[IO.File]::WriteAllText($exe, 'unmanaged')
+Invoke-Msi $latest "Unmanaged destination: $exe"
+Assert-True ((Get-Content -Raw $exe) -ceq 'unmanaged') 'Unmanaged executable overwritten'
+Remove-Item $exe
+Assert-Removed $baseline
+
+Invoke-Msi $previous
+$previousCode = Assert-Installed $older $PreviousTag 1
+$oldHash = (Get-FileHash $exe).Hash
+Assert-True ($oldHash -ne $originalHash) 'Upgrade fixture uses the same bytes'
+$managed = "$baseline;$destination"
+Assert-True ((Get-UserPath) -ceq $managed) 'Expected exactly one appended entry'
+$settings = Join-Path $env:APPDATA 'unrelated-settings.txt'
+[IO.File]::WriteAllText($settings, 'retain')
+$github = 'source-control:github@https://api.github.com'
+$forgejo = 'source-control:forgejo@https://fixture.invalid'
+New-FixtureCredential $github
+New-FixtureCredential $forgejo
+
+$extra = "$env:USERPROFILE\additional"
+Set-UserPath "$managed;$extra"
+Invoke-Msi "$PSScriptRoot\rollback.msi" 'Intentional failure after staging the test payload.'
+Assert-True ((Assert-Installed $older $PreviousTag 1) -eq $previousCode) 'Rollback lost previous product'
+Assert-True ((Get-FileHash $exe).Hash -eq $oldHash -and (Get-UserPath) -ceq "$managed;$extra") 'Rollback changed binary or PATH'
+Assert-Retained
+
+Invoke-Msi $latest
+$code = Assert-Installed $current $Tag 1
+Assert-True ($code -ne $previousCode) 'Upgrade reused old product code'
+Invoke-Msi $previous 'A newer version of Source Control CLI is installed'
+Assert-True ((Assert-Installed $current $Tag 1) -eq $code) 'Downgrade replaced the current registration'
+Assert-True ((Get-FileHash $exe).Hash -eq $originalHash) 'Payload differs from standalone binary'
+Assert-True ((Get-UserPath) -ceq "$managed;$extra") 'Upgrade altered PATH entries'
+Test-FreshShells
+Invoke-Msi $code
+Assert-Removed "$baseline;$extra"
+Assert-Retained
+
+# A normalized, user-supplied entry must survive install, upgrade and removal.
+$existing = $baseline + ';"%LOCALAPPDATA%\Programs\SC\";' + $extra
+Set-UserPath $existing
+Invoke-Msi $previous
+$null = Assert-Installed $older $PreviousTag 0
+Assert-True ((Get-UserPath) -ceq $existing) 'Clean install changed an equivalent PATH entry'
+Invoke-Msi $latest
+$code = Assert-Installed $current $Tag 0
+Assert-True ((Get-UserPath) -ceq $existing) 'Installer modified an equivalent PATH entry'
+Assert-Retained
+
+# Opt in to cleanup while installed, as the owning user. The Go CLI has no
+# on-disk config directory. Neither logout nor removal owns other app files.
+$env:GITHUB_TOKEN = 'fixture'
+& $exe auth logout --provider github | Out-Null
+Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Credential $github) -and (Test-Credential $forgejo)) 'GitHub cleanup was not isolated'
+Assert-True ($env:GITHUB_TOKEN -ceq 'fixture') 'Environment changed'
+Remove-Item Env:GITHUB_TOKEN
+$status = & $exe auth status --provider github
+Assert-True ($LASTEXITCODE -eq 0 -and ($status | ConvertFrom-Json).authenticated -eq $false) 'GitHub credential remains'
+& $exe auth logout --provider forgejo --host https://fixture.invalid | Out-Null
+Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Credential $forgejo)) 'Forgejo cleanup failed'
+$status = & $exe auth status --provider forgejo --host https://fixture.invalid
+Assert-True ($LASTEXITCODE -eq 0 -and ($status | ConvertFrom-Json).authenticated -eq $false) 'Forgejo credential remains'
+Invoke-Msi $code
+Assert-Removed $existing
+Assert-True ((Get-Content -Raw $settings) -ceq 'retain' -and (Get-Content -Raw $unrelated) -ceq 'keep') 'Cleanup touched unrelated user data'
