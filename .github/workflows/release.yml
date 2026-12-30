@@ -3,15 +3,49 @@ name: Release sc
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "go/**"
 
 permissions:
   contents: read
 
+env:
+  VERSION: ${{ github.event_name == 'pull_request' && 'v1.2.3-rc.10' || github.ref_name }}
+  COMMIT: ${{ github.sha }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+      digest: ${{ steps.plan.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Check release identity and rehearse installer matrix
+        id: plan
+        working-directory: go
+        run: |
+          go run ./cmd/release plan > "$RUNNER_TEMP/plan.json"
+          digest=$(sha256sum "$RUNNER_TEMP/plan.json")
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+          jq -e '.packages | length == 7' "$RUNNER_TEMP/plan.json"
+          jq -r '.packages[].name' "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -cr '"targets=" + (.binaries | tojson)' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
+
   windows-smoke:
+    needs: plan
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -19,14 +53,21 @@ jobs:
         working-directory: go
         shell: pwsh
         run: |
+          $env:REQUIRE_NATIVE = "1"
           go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force dist | Out-Null
           go build -trimpath -o dist/sc.exe ./cmd/sc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = "$PWD\dist;$env:PATH"
           .\dist\sc.exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\dist\sc.exe --version | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $completionScript = .\dist\sc.exe completion powershell | Out-String
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not $completionScript.Contains("-CommandName 'sc'")) { throw 'PowerShell completion registration was not generated' }
           $completionScript = $completionScript.Replace("-CommandName 'sc'", "-CommandName 'sc.exe'")
           $completionPath = Join-Path $env:TEMP 'sc-completion.ps1'
@@ -35,42 +76,55 @@ jobs:
           $completion = TabExpansion2 -InputScript 'sc.exe ' -CursorColumn 7
           if (-not ($completion.CompletionMatches | Where-Object { $_.CompletionText -eq 'issue' })) { throw 'PowerShell completion did not return the issue command' }
           sc.exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           sc.exe --version | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  macos-ordering:
+    needs: plan
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Check PKG ordering
+        working-directory: go
+        run: REQUIRE_NATIVE=1 go test -count=1 -v ./internal/release -run TestNative
 
   build:
+    needs: plan
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - goos: darwin
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
+        include: ${{ fromJSON(needs.plan.outputs.targets) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
+      - name: Check DEB and RPM ordering
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        working-directory: go
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          REQUIRE_NATIVE=1 go test -count=1 -v ./internal/release -run TestNative
       - name: Build standalone binary and checksum
         working-directory: go
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
-          VERSION: ${{ github.ref_name }}
         run: |
           mkdir -p dist
-          version="$VERSION"
-          name="sc-${GOOS}-${GOARCH}"
-          if [ "$GOOS" = windows ]; then name="${name}.exe"; fi
-          go build -trimpath -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=${version}" -o "dist/${name}" ./cmd/sc
+          name="${{ matrix.name }}"
+          go build -buildvcs=true -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=${VERSION}" -o "dist/${name}" ./cmd/sc
           (cd dist && sha256sum "$name" > "${name}.sha256")
       - uses: actions/upload-artifact@v4
         with:
@@ -79,9 +133,48 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    needs: [windows-smoke, build]
+  validate:
+    needs: [plan, windows-smoke, macos-ordering, build]
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.stage.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+      - name: Verify standalone inputs before staging
+        working-directory: go
+        env:
+          PLAN_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: |
+          go run ./cmd/release plan > "$RUNNER_TEMP/plan.json"
+          digest=$(sha256sum "$RUNNER_TEMP/plan.json")
+          if [[ "${digest%% *}" != "$PLAN_DIGEST" ]]; then
+            echo "Release plan differs from the build matrix plan" >&2
+            exit 1
+          fi
+          go run ./cmd/release validate "$RUNNER_TEMP/plan.json" ../release-assets ../validated
+          (cd ../validated && sha256sum -c ./*.sha256) >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        id: stage
+        with:
+          name: validated-standalone
+          path: validated/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: validate
+    runs-on: ubuntu-latest
+    concurrency: release-${{ github.ref }}
     env:
       GH_REPO: ${{ github.repository }}
     permissions:
@@ -89,12 +182,23 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
-          path: release-assets
+          artifact-ids: ${{ needs.validate.outputs.artifact }}
           merge-multiple: true
+          path: release-assets
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ github.ref_name }}
         run: |
-          gh release create "$VERSION" release-assets/* --title "sc ${VERSION}" --generate-notes
+          cd release-assets || exit 1
+          files=(sc-{darwin,linux}-{amd64,arm64} sc-windows-amd64.exe)
+          set -eo pipefail
+          for file in "${files[@]}"; do
+            sha256sum -- "$file" | cmp - "$file.sha256"
+          done
+          revision=$(gh api "repos/$GH_REPO/git/ref/tags/$VERSION" --jq '.object')
+          while [[ $(jq -r '.type' <<< "$revision") == tag ]]; do
+            sha=$(jq -r '.sha' <<< "$revision")
+            revision=$(gh api "repos/$GH_REPO/git/tags/$sha" --jq '.object')
+          done
+          jq -e --arg commit "$COMMIT" '.type == "commit" and .sha == $commit' <<< "$revision"
+          gh release create "$VERSION" "${files[@]}" "${files[@]/%/.sha256}" --verify-tag --title "sc ${VERSION}" --generate-notes
