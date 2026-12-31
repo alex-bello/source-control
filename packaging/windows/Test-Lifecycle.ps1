@@ -174,10 +174,14 @@ function Get-Products {
 function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
     $script:msiInvocation++
     $log = Join-Path $env:TEMP 'installation.log'
+    # ProductCode comes back through COM interop as a string that may carry
+    # surrounding whitespace. Normalize it before deciding whether this is an
+    # uninstall; otherwise msiexec treats the GUID as an MSI filename (1619).
+    $inputValue = $InputFile.Trim()
     $productCode = [guid]::Empty
-    $isProductCode = [guid]::TryParse($InputFile, [ref] $productCode)
+    $isProductCode = [guid]::TryParse($inputValue, [ref] $productCode)
     $mode = if ($isProductCode) { '/x' } else { '/i' }
-    $target = if ($isProductCode) { "{$($productCode.ToString())}" } else { $InputFile }
+    $target = if ($isProductCode) { $productCode.ToString('B') } else { $inputValue }
     $targetKind = if ($isProductCode) { 'product code' } else { 'package path' }
     $arguments = "$mode ""$target"" /qn /norestart /L*v ""$log"""
     $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList $arguments
@@ -219,7 +223,7 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
     Assert-True ($LASTEXITCODE -eq 0 -and $version -ceq "sc version $ExpectedTag") 'Installed version mismatch'
     # The Windows Installer COM ProductCode member is callable in PowerShell.
     # Invoke it to get the GUID used by msiexec /x.
-    return $product.ProductCode()
+    return ([guid]::Parse(([string] $product.ProductCode()).Trim())).ToString('B')
 }
 
 function Assert-Removed([string] $ExpectedPath) {
