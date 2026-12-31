@@ -160,11 +160,12 @@ function Set-UserPath([string] $Value) {
 
 # Enumerate only this user's unmanaged MSI context. Keep each Product object:
 # its InstallProperty calls retain the SID and context needed to query MSI.
-# A null SID selects the caller and avoids the unscoped ProductState cache.
+# A null SID selects the caller; an empty SID can leave installed-property
+# queries without the current user's context.
 function Get-Products {
     $userUnmanaged = 2
     foreach ($code in $productCodes) {
-        foreach ($entry in $inspector.ProductsEx($code, '', $userUnmanaged)) {
+        foreach ($entry in $inspector.ProductsEx($code, $null, $userUnmanaged)) {
             $entry
         }
     }
