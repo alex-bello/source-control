@@ -27,6 +27,9 @@ if (-not $TestUser) {
     New-Item -ItemType Directory -Path $stage | Out-Null
     icacls.exe $stage /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*$($account.SID):(OI)(CI)RX" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Failed to isolate setup inputs.' }
+    New-Item -ItemType File -Path "$stage\result.txt" | Out-Null
+    icacls.exe "$stage\result.txt" /grant:r "*$($account.SID):W" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to grant diagnostic write access.' }
     Copy-Item -LiteralPath $PSCommandPath -Destination "$stage\check.ps1"
     Copy-Item -LiteralPath $Package -Destination "$stage\current.exe"
     Copy-Item -LiteralPath $PreviousPackage -Destination "$stage\previous.exe"
@@ -35,13 +38,23 @@ if (-not $TestUser) {
         '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}\check.ps1"' -f $stage),
         '-TestUser', $user, '-Tag', $Tag, '-PreviousTag', $PreviousTag
     )
-    if ($child.ExitCode -ne 0) { throw "Per-user setup lifecycle failed at child script line $($child.ExitCode)." }
+    if ($child.ExitCode -ne 0) {
+        $detail = [IO.File]::ReadAllText("$stage\result.txt") -replace '[^a-zA-Z0-9 ._()-]', '_'
+        throw "Per-user setup lifecycle failed at child script line $($child.ExitCode) $($detail.Substring(0, [Math]::Min(160, $detail.Length)))."
+    }
     "Windows x64 per-user setup $PreviousTag -> $Tag passed install, upgrade, PATH preservation and uninstall." >> $env:GITHUB_STEP_SUMMARY
     } finally {
         Remove-LocalUser -SID $account.SID
         if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     }
     return
+}
+
+trap {
+    $line = $_.InvocationInfo.ScriptLineNumber
+    $identifier = $_.FullyQualifiedErrorId.Split(',')[0]
+    [IO.File]::WriteAllText("$PSScriptRoot\result.txt", "$line $identifier")
+    exit $line
 }
 
 if (-not $TestUser -or [Security.Principal.WindowsIdentity]::GetCurrent().Name -ne "$env:COMPUTERNAME\$TestUser") {
