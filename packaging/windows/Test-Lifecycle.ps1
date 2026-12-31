@@ -158,14 +158,14 @@ function Set-UserPath([string] $Value) {
     $environmentKey.SetValue('Path', $Value, [Microsoft.Win32.RegistryValueKind]::ExpandString)
 }
 
-# Enumerate only this user's unmanaged MSI context. Keep each Product object:
-# its InstallProperty calls retain the SID and context needed to query MSI.
-# A null SID selects the caller; an empty SID can leave installed-property
-# queries without the current user's context.
+# Enumerate only this user's unmanaged MSI context. Pass the SID explicitly:
+# COM interop can throw when ProductsEx receives a null SID. Keep each Product
+# object so InstallProperty retains the SID and context needed to query MSI.
 function Get-Products {
     $userUnmanaged = 2
+    $userSid = $identity.User.Value
     foreach ($code in $productCodes) {
-        foreach ($entry in $inspector.ProductsEx($code, $null, $userUnmanaged)) {
+        foreach ($entry in $inspector.ProductsEx($code, $userSid, $userUnmanaged)) {
             $entry
         }
     }
