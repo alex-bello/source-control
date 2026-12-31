@@ -15,7 +15,7 @@
       <Directory Id="UserPrograms" Name="Programs">
         <Directory Id="InstallDir" Name="sc">
           <Component Id="Command" Guid="$(var.ComponentCode)">
-            <File Id="Executable" Name="sc.exe" Source="$(var.Binary)" />
+            <File Id="Executable" Name="sc.exe" Source="$(var.Binary)" DefaultVersion="$(var.Version)" />
             <RegistryKey Root="HKCU" Key="Software\SourceControlCLI\Installer">
               <RegistryValue Name="InstallDir" Type="string" Value="[InstallDir]" KeyPath="yes" />
               <RegistryValue Name="PayloadSHA256" Type="string" Value="$(var.PayloadSHA256)" />
