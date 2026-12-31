@@ -14,10 +14,10 @@ const commit = "0123456789abcdef0123456789abcdef01234567"
 
 func TestVersions(t *testing.T) {
 	for tag, want := range map[string]Versions{
-		"v0.0.0-rc.1":        {"0.0.1", "0.0.0.1", "0.0.0~rc.1-1", "0.0.0", "0.rc.1"},
-		"v1.2.3-rc.10":       {"1.2.310", "1.2.3.10", "1.2.3~rc.10-1", "1.2.3", "0.rc.10"},
-		"v255.255.654-rc.98": {"255.255.65498", "255.255.654.98", "255.255.654~rc.98-1", "255.255.654", "0.rc.98"},
-		"v255.255.654":       {"255.255.65499", "255.255.654.99", "255.255.654-1", "255.255.654", "1"},
+		"v0.0.0-rc.1":        {"0.0.0.1", "0.0.0~rc.1-1", "0.0.0", "0.rc.1"},
+		"v1.2.3-rc.10":       {"1.2.3.10", "1.2.3~rc.10-1", "1.2.3", "0.rc.10"},
+		"v255.255.654-rc.98": {"255.255.654.98", "255.255.654~rc.98-1", "255.255.654", "0.rc.98"},
+		"v255.255.654":       {"255.255.654.99", "255.255.654-1", "255.255.654", "1"},
 	} {
 		got, err := versions(tag)
 		if err != nil || got != want {
@@ -41,7 +41,7 @@ func TestVersions(t *testing.T) {
 // Run one native comparison per adjacent pair on the corresponding runner.
 // REQUIRE_NATIVE turns unavailable tooling into a hard CI failure.
 func TestNativeOrdering(t *testing.T) {
-	for _, format := range map[string][]string{"windows": {"msi"}, "darwin": {"pkg"}, "linux": {"deb", "rpm"}}[runtime.GOOS] {
+	for _, format := range map[string][]string{"darwin": {"pkg"}, "linux": {"deb", "rpm"}}[runtime.GOOS] {
 		t.Run(format, func(t *testing.T) {
 			var prev string
 			for _, tag := range []string{"v1.2.3-rc.2", "v1.2.3-rc.10", "v1.2.3", "v1.2.4-rc.1", "v1.2.4"} {
@@ -49,12 +49,10 @@ func TestNativeOrdering(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				next := map[string]string{"msi": v.MSI, "pkg": v.PKG, "deb": v.DEB, "rpm": v.RPM + "-" + v.RPMRelease}[format]
+				next := map[string]string{"pkg": v.PKG, "deb": v.DEB, "rpm": v.RPM + "-" + v.RPMRelease}[format]
 				if prev != "" {
 					var cmd *exec.Cmd
 					switch format {
-					case "msi":
-						cmd = exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", fmt.Sprintf("if ([version]'%s' -ge [version]'%s') { exit 1 }", prev, next))
 					case "pkg":
 						// macOS pkgutil no longer exposes --compare-versions.
 						script := fmt.Sprintf(`ObjC.import("Foundation"); if ($("%s").compareOptions($("%s"), $.NSNumericSearch) >= 0) throw Error("order")`, prev, next)
@@ -96,7 +94,7 @@ func TestMatrix(t *testing.T) {
 	if !slices.Equal(names(p.Packages), []string{
 		"sc-v1.2.3-rc.2-darwin-amd64.pkg", "sc-v1.2.3-rc.2-darwin-arm64.pkg",
 		"sc-v1.2.3-rc.2-linux-amd64.deb", "sc-v1.2.3-rc.2-linux-amd64.rpm",
-		"sc-v1.2.3-rc.2-linux-arm64.deb", "sc-v1.2.3-rc.2-linux-arm64.rpm", "sc-v1.2.3-rc.2-windows-amd64.msi",
+		"sc-v1.2.3-rc.2-linux-arm64.deb", "sc-v1.2.3-rc.2-linux-arm64.rpm", "sc-v1.2.3-rc.2-windows-amd64-setup.exe",
 	}) {
 		t.Fatal(p.Packages)
 	}

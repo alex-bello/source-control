@@ -38,49 +38,25 @@ Open a new PowerShell or Command Prompt window and run `sc.exe --help` and
 Windows Settings → System → About → Advanced system settings → Environment
 Variables → User variables → Path.
 
-### Windows MSI rehearsal
+### Windows setup EXE
 
-On a Windows x64 test machine, download the **rehearsal-windows-msi**
-artifact from a trusted Release sc run. Extract it and use the top-level
-`sc-<tag>-windows-amd64.msi` and adjacent `.sha256`. The fixture and rollback
-directories contain test inputs. The MSI is unsigned. Windows may warn that
-the publisher is unknown. Check the run and commit, then compare the hash
-with the Actions build summary before opening the package. Stop on a mismatch
-or a policy block.
+On a Windows x64 machine, download the `sc-<tag>-windows-amd64-setup.exe`
+asset and adjacent `.sha256` file from a trusted GitHub Release. Check the
+release run and commit, then verify the installer hash before opening it.
+The initial setup EXE is unsigned, so Windows may warn that its publisher is
+unknown.
 
-In PowerShell in the extracted directory, substitute the exact tag and
-SHA-256 from the build summary. Run as the intended user.
+The installer is per-user and does not request administrator access. It
+installs `sc.exe` under `%LOCALAPPDATA%\Programs\sc` and adds that directory
+to the current user's PATH if it is not already present. Installing a newer
+setup EXE for the same user updates the existing installation. Uninstall it
+from **Settings → Apps → Installed apps**; the installer removes only its own
+PATH entry and keeps other PATH entries and saved credentials.
 
-```powershell
-$tag = 'v1.2.3-rc.10'
-$msi = "sc-$tag-windows-amd64.msi"
-$hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($hash -ne '<SHA-256 from build summary>' -or
-    [IO.File]::ReadAllText((Resolve-Path "$msi.sha256").Path) -cne "$hash  $msi`n") {
-    throw 'Verify the package source and checksum'
-}
-Invoke-Item -LiteralPath $msi
-```
-
-The installer writes `%LOCALAPPDATA%\Programs\sc\sc.exe` and appends that
-directory to your user PATH only if absent. If a manual copy occupies the
-destination, inspect it and move it to a safe location before retrying.
-If you replaced an installed copy by hand, upgrades and removal stop when
-the executable differs from the recorded SHA-256. Move the replacement to
-a safe folder, restore the original verified executable for the installed
-tag, then retry. Keep manual copies outside the managed directory.
-
-Install a newer verified MSI as the same user to upgrade. A failed upgrade
-should restore the prior version. Check it before retrying. If recovery is
-needed, remove **Source Control CLI** in **Settings → Apps → Installed apps**
-and reinstall the previous verified MSI. Uninstall before downgrading.
-
-Sign out and back in, then open a fresh terminal. In PowerShell use
-`Get-Command sc -All` and `Get-Command sc.exe -All`. Windows PowerShell may
-alias `sc` to `Set-Content`, and the Windows service controller
-`%SystemRoot%\System32\sc.exe` typically precedes the user PATH. In Command
-Prompt use `where.exe sc.exe`. Check which executable comes first before
-running it. Use the full path for an unambiguous check in PowerShell:
+Open a fresh terminal after install. In PowerShell use
+`Get-Command sc.exe -All`; Windows PowerShell may alias `sc` to `Set-Content`,
+and the Windows service controller `sc.exe` can precede the user PATH. For an
+unambiguous check, run:
 
 ```powershell
 $cli = "$env:LOCALAPPDATA\Programs\sc\sc.exe"
@@ -88,23 +64,10 @@ $cli = "$env:LOCALAPPDATA\Programs\sc\sc.exe"
 & $cli --version
 ```
 
-Expect `sc version` followed by the full tag, including any RC suffix.
-In cmd use `"%LOCALAPPDATA%\Programs\sc\sc.exe" --version`. To prioritize
-the CLI for one session, prepend its folder with
-`$env:Path = "$env:LOCALAPPDATA\Programs\sc;$env:Path"` in PowerShell or
-`set "PATH=%LOCALAPPDATA%\Programs\sc;%PATH%"` in cmd. Use the full path
-to the Windows service utility when needed.
-
-**Removal.** Select **Uninstall** in Installed apps. Removal preserves
-pre-existing PATH entries, unrelated edits, manual copies elsewhere and saved
-credentials. For optional credential cleanup **before uninstalling**, run
-`& $cli auth logout --provider github` as the owning user for the default
-GitHub endpoint. For each additional host, use its login URL, for example
-`& $cli auth logout --provider forgejo --host https://git.example.org`.
-Check `$LASTEXITCODE` after each call and investigate failures before removal.
-This deletes the matching `provider@host` entry under `source-control` in
-Windows Credential Manager. Environment tokens and shared Git credentials
-remain in place. The CLI has no separate Windows configuration directory.
+For optional credential cleanup before uninstalling, run `& $cli auth logout
+--provider github` as the owning user. For another host, include its login URL,
+for example `& $cli auth logout --provider forgejo --host
+https://git.example.org`.
 
 ### PowerShell completion
 

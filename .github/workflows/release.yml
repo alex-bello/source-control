@@ -20,8 +20,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      msi_version: ${{ steps.plan.outputs.msi_version }}
-      msi_name: ${{ steps.plan.outputs.msi_name }}
+      setup_name: ${{ steps.plan.outputs.setup_name }}
       targets: ${{ steps.plan.outputs.targets }}
       digest: ${{ steps.plan.outputs.digest }}
     steps:
@@ -38,7 +37,7 @@ jobs:
           go run ./cmd/release plan > "$RUNNER_TEMP/plan.json"
           digest=$(sha256sum "$RUNNER_TEMP/plan.json")
           echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
-          jq -er '"msi_version=" + .versions.msi, ("msi_name=" + (.packages[] | select(.goos == "windows") | .name))' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
+          jq -er '"setup_name=" + (.packages[] | select(.goos == "windows") | .name)' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
           jq -e '.packages | length == 7' "$RUNNER_TEMP/plan.json"
           jq -r '.packages[].name' "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
           jq -cr '"targets=" + (.binaries | tojson)' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
@@ -177,7 +176,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  windows-msi:
+  windows-installer:
     needs: [plan, validate]
     runs-on: windows-latest
     outputs:
@@ -194,28 +193,25 @@ jobs:
           artifact-ids: ${{ needs.validate.outputs.artifact }}
           merge-multiple: true
           path: standalone
-      - name: Build the unsigned MSI and isolated upgrade fixtures
+      - name: Build the per-user setup EXE and upgrade fixture
         shell: pwsh
         env:
           WINDOWS_SHA: ${{ needs.validate.outputs.windows_sha }}
-          MSI_NAME: ${{ needs.plan.outputs.msi_name }}
-          MSI_VERSION: ${{ needs.plan.outputs.msi_version }}
-          DOTNET_ROLL_FORWARD: Major
+          SETUP_NAME: ${{ needs.plan.outputs.setup_name }}
         run: |
-          dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 5.0.2
+          choco install innosetup --yes --no-progress --limit-output
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:PATH = "$env:RUNNER_TEMP\wix;$env:PATH"
-          ./packaging/windows/Rehearse.ps1 -Standalone "$PWD/standalone" -Destination "$PWD/msi" -Tag $env:VERSION -Version $env:MSI_VERSION -Name $env:MSI_NAME
+          ./packaging/windows/Rehearse.ps1 -Standalone "$PWD/standalone" -Destination "$PWD/setup" -Tag $env:VERSION -Name $env:SETUP_NAME -Build
       - uses: actions/upload-artifact@v4
         id: upload
         with:
-          name: rehearsal-windows-msi
-          path: msi/
+          name: rehearsal-windows-setup
+          path: setup/
           if-no-files-found: error
           retention-days: 7
 
   windows-lifecycle:
-    needs: [plan, validate, windows-msi]
+    needs: [plan, validate, windows-installer]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -228,20 +224,20 @@ jobs:
           path: standalone
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.windows-msi.outputs.artifact }}
+          artifact-ids: ${{ needs.windows-installer.outputs.artifact }}
           merge-multiple: true
-          path: msi
+          path: setup
       - name: Test per-user installation and recovery on a clean runner
         shell: pwsh
         env:
           WINDOWS_SHA: ${{ needs.validate.outputs.windows_sha }}
-          MSI_NAME: ${{ needs.plan.outputs.msi_name }}
+          SETUP_NAME: ${{ needs.plan.outputs.setup_name }}
         run: |
-          ./packaging/windows/Rehearse.ps1 -Standalone "$PWD/standalone" -Destination "$PWD/msi" -Tag $env:VERSION -Name $env:MSI_NAME -Test
+          ./packaging/windows/Rehearse.ps1 -Standalone "$PWD/standalone" -Destination "$PWD/setup" -Tag $env:VERSION -Name $env:SETUP_NAME -Test
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, macos-ordering, windows-lifecycle]
+    needs: [plan, validate, macos-ordering, windows-lifecycle, windows-installer]
     runs-on: ubuntu-latest
     concurrency: release-${{ github.ref }}
     env:
@@ -254,12 +250,24 @@ jobs:
           artifact-ids: ${{ needs.validate.outputs.artifact }}
           merge-multiple: true
           path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows-installer.outputs.artifact }}
+          merge-multiple: true
+          path: release-assets
+      - name: Add checksum for Windows setup EXE
+        env:
+          SETUP_NAME: ${{ needs.plan.outputs.setup_name }}
+        run: |
+          cd release-assets
+          sha256sum -- "$SETUP_NAME" | cmp - "$SETUP_NAME.sha256"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          SETUP_NAME: ${{ needs.plan.outputs.setup_name }}
         run: |
           cd release-assets || exit 1
-          files=(sc-{darwin,linux}-{amd64,arm64} sc-windows-amd64.exe)
+          files=(sc-{darwin,linux}-{amd64,arm64} sc-windows-amd64.exe "$SETUP_NAME")
           set -eo pipefail
           for file in "${files[@]}"; do
             sha256sum -- "$file" | cmp - "$file.sha256"
