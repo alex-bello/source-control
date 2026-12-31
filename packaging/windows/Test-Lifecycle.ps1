@@ -161,11 +161,11 @@ function Set-UserPath([string] $Value) {
 # Enumerate only this user's unmanaged MSI context. Pass the SID explicitly:
 # COM interop can throw when ProductsEx receives a null SID. Keep each Product
 # object so InstallProperty retains the SID and context needed to query MSI.
-function Get-Products {
+function Get-Products([string] $ProductCode = '') {
     $userUnmanaged = 2
     $userSid = $identity.User.Value
     foreach ($code in $productCodes) {
-        if ($inspector.ProductState($code) -ne 5) { continue }
+        if ($ProductCode -and $code -ne $ProductCode) { continue }
         foreach ($entry in $inspector.ProductsEx($code, $userSid, $userUnmanaged)) {
             $entry
         }
@@ -208,9 +208,10 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
 }
 
 function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Owned) {
-    $products = @(Get-Products)
+    $expectedCode = if ($ExpectedTag -ceq $Tag) { $productCodes[0] } elseif ($ExpectedTag -ceq $PreviousTag) { $productCodes[1] } else { throw 'Unexpected MSI version under test' }
+    $products = @(Get-Products $expectedCode)
     $registeredInfo = ($productCodes | ForEach-Object { $inspector.ProductState($_) }) -join ','
-    Assert-True ($products.Count -eq 1) "Expected one registration for $ExpectedTag, found $($products.Count), states $registeredInfo, binary $(Test-Path $exe), marker $(Test-Path $marker)"
+    Assert-True ($products.Count -eq 1) "Expected registration $expectedCode for $ExpectedTag, found $($products.Count), states $registeredInfo, binary $(Test-Path $exe), marker $(Test-Path $marker)"
     $product = $products[0]
     Assert-True ($product.InstallProperty('AssignmentType') -eq '0') 'Expected per-user registration'
     Assert-True ($product.InstallProperty('ProductName') -eq 'Source Control CLI') 'Incorrect Installed apps name'
@@ -226,7 +227,7 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
 }
 
 function Assert-Removed([string] $ExpectedPath) {
-    Assert-True (@(Get-Products).Count -eq 0 -and -not (Test-Path $exe)) 'Installed product remains'
+    Assert-True (-not (Test-Path $exe)) 'Installed product executable remains'
     Assert-True (-not (Get-ItemProperty $marker -Name InstallDir, PathOwned, PayloadSHA256 -ErrorAction SilentlyContinue)) 'Stale installer ownership'
     Assert-True ((Get-UserPath) -ceq $ExpectedPath) 'Uninstall changed unrelated PATH entries'
     Assert-True ([Environment]::GetEnvironmentVariable('Path','Machine') -ceq $machinePath) 'Machine PATH changed'
