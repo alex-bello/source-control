@@ -14,10 +14,10 @@
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="UserPrograms" Name="Programs">
         <Directory Id="InstallDir" Name="sc">
-          <Component Id="Command" Guid="$(var.ComponentCode)">
-            <File Id="Executable" Name="sc.exe" Source="$(var.Binary)" DefaultVersion="$(var.Version)" />
+          <Component Id="Command" Guid="{814185CC-F157-41F5-A5AC-A71D71DD4F85}">
+            <File Id="Executable" Name="sc.exe" Source="$(var.Binary)" DefaultVersion="$(var.Version)" KeyPath="yes" />
             <RegistryKey Root="HKCU" Key="Software\SourceControlCLI\Installer">
-              <RegistryValue Name="InstallDir" Type="string" Value="[InstallDir]" KeyPath="yes" />
+              <RegistryValue Name="InstallDir" Type="string" Value="[InstallDir]" />
               <RegistryValue Name="PayloadSHA256" Type="string" Value="$(var.PayloadSHA256)" />
               <RegistryValue Name="PathOwned" Type="integer" Value="[PathOwned]" />
             </RegistryKey>
