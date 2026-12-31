@@ -93,12 +93,10 @@ Remove-Item Env:GITHUB_TOKEN, Env:GH_TOKEN, Env:FORGEJO_TOKEN -ErrorAction Silen
 # AppData folders yet. Never inherit the parent runner's temp or data paths.
 $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
 Assert-True ((Split-Path $env:USERPROFILE -Leaf) -eq $TestUser) 'Wrong profile loaded'
-$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData', 'Create')
-$env:APPDATA = [Environment]::GetFolderPath('ApplicationData', 'Create')
-foreach ($folder in @($env:LOCALAPPDATA, $env:APPDATA)) {
-    Assert-True ($folder.StartsWith("$env:USERPROFILE\", [StringComparison]::OrdinalIgnoreCase)) 'Expected a profile-local data folder'
-}
-$env:TEMP = [IO.Path]::Combine($env:LOCALAPPDATA, 'Temp')
+$env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+$env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+$env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+[void] [IO.Directory]::CreateDirectory($env:APPDATA)
 $env:TMP = $env:TEMP
 [void] [IO.Directory]::CreateDirectory($env:TEMP)
 Set-Location $env:TEMP
