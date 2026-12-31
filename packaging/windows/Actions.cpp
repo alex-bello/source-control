@@ -169,9 +169,12 @@ extern "C" __declspec(dllexport) UINT __stdcall PlanPath(MSIHANDLE session) {
         }
 
         DWORD ownedValue = 0, bytes = sizeof(ownedValue);
-        bool managed = (!property(session, L"Installed").empty() ||
-                        !property(session, L"WIX_UPGRADE_DETECTED").empty()) &&
-            marker(L"InstallDir") == dir &&
+        // The ownership marker and payload digest identify an existing
+        // installation across major-upgrade transactions. WiX does not always
+        // expose Installed or WIX_UPGRADE_DETECTED to this immediate action
+        // for per-user upgrades, so those transient properties cannot gate
+        // ownership of the existing file.
+        bool managed = marker(L"InstallDir") == dir &&
             RegGetValueW(HKEY_CURRENT_USER, stateKey, L"PathOwned", RRF_RT_REG_DWORD,
                          nullptr, &ownedValue, &bytes) == ERROR_SUCCESS;
 
