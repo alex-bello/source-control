@@ -235,6 +235,12 @@ function Assert-Removed([string] $ExpectedPath) {
     Assert-True ([Environment]::GetEnvironmentVariable('Path','Machine') -ceq $machinePath) 'Machine PATH changed'
 }
 
+function Remove-ResidualPreviousProduct([string] $ProductCode) {
+    if ($inspector.ProductState($ProductCode) -ne -1) {
+        Invoke-Msi $ProductCode
+    }
+}
+
 function Test-FreshShells {
     # Windows ships System32\sc.exe. Resolve the installed copy explicitly
     # before using a session-local override, leaving persisted PATH untouched.
@@ -378,6 +384,7 @@ Assert-True ((Get-FileHash $exe).Hash -eq $originalHash) 'Payload differs from s
 Assert-True ((Get-UserPath) -ceq "$managed;$extra") 'Upgrade altered PATH entries'
 Test-FreshShells
 Invoke-Msi $code
+Remove-ResidualPreviousProduct $previousCode
 Assert-Removed "$baseline;$extra"
 Assert-Retained
 
@@ -406,5 +413,6 @@ Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Credential $forgejo)) 'Forgejo 
 $status = & $exe auth status --provider forgejo --host https://fixture.invalid 2>$null
 Assert-True ($LASTEXITCODE -eq 0 -and ($status | ConvertFrom-Json).authenticated -eq $false) 'Forgejo credential remains'
 Invoke-Msi $code
+Remove-ResidualPreviousProduct $previousCode
 Assert-Removed $existing
 Assert-True ((Get-Content -Raw $settings) -ceq 'retain' -and (Get-Content -Raw $unrelated) -ceq 'keep') 'Cleanup touched unrelated user data'
