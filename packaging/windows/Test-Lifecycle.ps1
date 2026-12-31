@@ -172,8 +172,11 @@ function Get-Products {
 
 function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
     $log = Join-Path $env:TEMP 'installation.log'
-    $mode = if ($InputFile.StartsWith('{')) { '/x' } else { '/i' }
-    $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "$mode ""$InputFile"" /qn /norestart /L*v ""$log"""
+    $productCode = [guid]::Empty
+    $isProductCode = [guid]::TryParse($InputFile, [ref] $productCode)
+    $mode = if ($isProductCode) { '/x' } else { '/i' }
+    $target = if ($isProductCode) { "{$($productCode.ToString())}" } else { $InputFile }
+    $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "$mode ""$target"" /qn /norestart /L*v ""$log"""
     # Export only action names, numeric codes and the fixture path. Installer logs contain
     # environment data and stay inside the disposable account.
     $action = 'unknown'
