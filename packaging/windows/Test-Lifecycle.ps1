@@ -172,7 +172,7 @@ function Get-Products([string] $ProductCode = '') {
     }
 }
 
-function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
+function Invoke-Msi([string] $InputFile, [string] $Failure = '', [switch] $UninstallPackage) {
     $script:msiInvocation++
     $log = Join-Path $env:TEMP 'installation.log'
     # ProductCode comes back through COM interop as a string that may carry
@@ -181,7 +181,7 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
     $inputValue = $InputFile.Trim()
     $productCode = [guid]::Empty
     $isProductCode = [guid]::TryParse($inputValue, [ref] $productCode)
-    $mode = if ($isProductCode) { '/x' } else { '/i' }
+    $mode = if ($isProductCode -or $UninstallPackage) { '/x' } else { '/i' }
     $target = if ($isProductCode) { $productCode.ToString('B') } else { $inputValue }
     $targetKind = if ($isProductCode) { 'product code' } else { 'package path' }
     $arguments = "$mode ""$target"" /qn /norestart /L*v ""$log"""
@@ -237,7 +237,7 @@ function Assert-Removed([string] $ExpectedPath) {
 
 function Remove-ResidualPreviousProduct([string] $ProductCode) {
     if ($inspector.ProductState($ProductCode) -ne -1) {
-        Invoke-Msi $ProductCode
+        Invoke-Msi "$PSScriptRoot\older.msi" -UninstallPackage
     }
 }
 
