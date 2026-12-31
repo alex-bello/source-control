@@ -146,9 +146,9 @@ $originalHash = (Get-FileHash "$PSScriptRoot\standalone.exe").Hash
 $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 $env:Path = $machinePath
 $environmentKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-# Query MSI registration directly. Per-user products need not have their
-# own entry in the generic HKCU Uninstall registry view.
-$upgradeCode = '{FBC11E54-F3CE-4E26-BFB4-F724209E138C}'
+# Read product identities from the input packages, then ask Windows Installer
+# about each code. This also checks the rollback-only fixture for stale state.
+$productCodes = @()
 
 function Get-UserPath {
     return $environmentKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
@@ -159,9 +159,8 @@ function Set-UserPath([string] $Value) {
 }
 
 function Get-Products {
-    $related = $inspector.RelatedProducts($upgradeCode)
-    for ($i = 0; $i -lt $related.Count; $i++) {
-        $related.Item($i)
+    foreach ($code in $productCodes) {
+        if ($inspector.ProductState($code) -eq 5) { $code }
     }
 }
 
@@ -190,10 +189,8 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
 
 function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Owned) {
     $products = @(Get-Products)
-    Assert-True ($products.Count -eq 1) 'Expected exactly one Installed apps registration'
+    Assert-True ($products.Count -eq 1) "Expected one registration for $ExpectedTag, found $($products.Count), binary $(Test-Path $exe), marker $(Test-Path $marker)"
     $product = $products[0]
-    # INSTALLSTATE_DEFAULT = 5 means installed, beyond just advertised.
-    Assert-True ($inspector.ProductState($product) -eq 5) 'Product is not installed'
     Assert-True ($inspector.ProductInfo($product, 'AssignmentType') -eq '0') 'Expected per-user registration'
     Assert-True ($inspector.ProductInfo($product, 'InstalledProductName') -eq 'Source Control CLI') 'Incorrect Installed apps name'
     Assert-True ($inspector.ProductInfo($product, 'VersionString') -eq $Expected.ToString()) 'Unexpected Installed apps version'
@@ -256,10 +253,20 @@ $latest = "$PSScriptRoot\current.msi"
 $previous = "$PSScriptRoot\older.msi"
 $inspector = New-Object -ComObject WindowsInstaller.Installer
 foreach ($msi in @($latest, $previous, "$PSScriptRoot\rollback.msi")) {
+    $db = $inspector.OpenDatabase($msi, 0)
+    $query = $db.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductCode'")
+    $query.Execute()
+    $row = $query.Fetch()
+    $productCodes += $row.StringData(1)
+    $query.Close()
+    foreach ($item in @($row, $query, $db)) {
+        [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($item)
+    }
     $summary = $inspector.SummaryInformation($msi, 0)
     Assert-True ($summary.Property(7) -match '^x64;') 'MSI SummaryInformation does not declare x64'
     [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary)
 }
+Assert-True (@($productCodes | Select-Object -Unique).Count -eq 3) 'Expected distinct current, previous and rollback products'
 $baseline = "$env:USERPROFILE\bin"
 Set-UserPath $baseline
 New-Item -ItemType Directory $destination | Out-Null
