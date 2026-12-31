@@ -65,6 +65,12 @@ if (-not $TestUser -or [Security.Principal.WindowsIdentity]::GetCurrent().Name -
 }
 $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
 $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+$env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+$env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+$env:TMP = $env:TEMP
+[void] [IO.Directory]::CreateDirectory($env:APPDATA)
+[void] [IO.Directory]::CreateDirectory($env:TEMP)
+Set-Location $env:TEMP
 $destination = Join-Path $env:LOCALAPPDATA 'Programs\sc'
 $exe = Join-Path $destination 'sc.exe'
 $pathKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
@@ -73,7 +79,7 @@ $pathKey.SetValue('Path', $baseline, [Microsoft.Win32.RegistryValueKind]::Expand
 
 function Invoke-Setup([string] $Installer, [string] $InstallTag) {
     $log = Join-Path $env:TEMP "setup-$InstallTag.log"
-    $process = Start-Process -FilePath $Installer -Wait -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$destination`"", "/LOG=`"$log`"")
+    $process = Start-Process -FilePath $Installer -Wait -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$destination", "/LOG=$log")
     if ($process.ExitCode -ne 0) {
         $detail = if (Test-Path $log) { (Get-Content -LiteralPath $log | Select-Object -Last 12) -join ' ' } else { 'no setup log' }
         throw "Setup $InstallTag exited $($process.ExitCode): $detail"
