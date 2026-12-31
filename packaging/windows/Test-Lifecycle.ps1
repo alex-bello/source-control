@@ -146,7 +146,9 @@ $originalHash = (Get-FileHash "$PSScriptRoot\standalone.exe").Hash
 $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 $env:Path = $machinePath
 $environmentKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-$uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+# Query MSI registration directly. Per-user products need not have their
+# own entry in the generic HKCU Uninstall registry view.
+$upgradeCode = '{FBC11E54-F3CE-4E26-BFB4-F724209E138C}'
 
 function Get-UserPath {
     return $environmentKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
@@ -157,7 +159,10 @@ function Set-UserPath([string] $Value) {
 }
 
 function Get-Products {
-    Get-ChildItem $uninstall -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DisplayName') -eq 'Source Control CLI' }
+    $related = $inspector.RelatedProducts($upgradeCode)
+    for ($i = 0; $i -lt $related.Count; $i++) {
+        $related.Item($i)
+    }
 }
 
 function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
@@ -187,15 +192,19 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
     $products = @(Get-Products)
     Assert-True ($products.Count -eq 1) 'Expected exactly one Installed apps registration'
     $product = $products[0]
-    Assert-True ($product.GetValue('DisplayVersion') -eq $Expected.ToString()) 'Unexpected Installed apps version'
-    Assert-True ($product.GetValue('UninstallString').Contains($product.PSChildName)) 'No registered MSI removal command'
+    # INSTALLSTATE_DEFAULT = 5 means installed, beyond just advertised.
+    Assert-True ($inspector.ProductState($product) -eq 5) 'Product is not installed'
+    Assert-True ($inspector.ProductInfo($product, 'AssignmentType') -eq '0') 'Expected per-user registration'
+    Assert-True ($inspector.ProductInfo($product, 'InstalledProductName') -eq 'Source Control CLI') 'Incorrect Installed apps name'
+    Assert-True ($inspector.ProductInfo($product, 'VersionString') -eq $Expected.ToString()) 'Unexpected Installed apps version'
+    Assert-True (Test-Path -LiteralPath $inspector.ProductInfo($product, 'LocalPackage')) 'No cached MSI for removal'
     $owner = Get-ItemProperty $marker
     Assert-True ($owner.InstallDir.TrimEnd('\') -eq $destination -and $owner.PathOwned -eq $Owned) 'Incorrect installation or PATH ownership'
     Assert-True ((Get-Acl $exe).Owner -eq $identity.Name) 'Expected current-user file ownership'
     Assert-True ($owner.PayloadSHA256 -ceq (Get-FileHash $exe).Hash) 'Unexpected payload ownership digest'
     $version = & $exe --version
     Assert-True ($LASTEXITCODE -eq 0 -and $version -ceq "sc version $ExpectedTag") 'Installed version mismatch'
-    return $product.PSChildName
+    return $product
 }
 
 function Assert-Removed([string] $ExpectedPath) {
@@ -303,7 +312,7 @@ foreach ($attempt in @($previousCode, $latest)) {
     Invoke-Msi $attempt "Unmanaged destination: $exe"
     Assert-True ((Get-FileHash $exe).Hash -eq $originalHash) 'Manual replacement changed'
     $registered = @(Get-Products)
-    Assert-True ($registered.Count -eq 1 -and $registered[0].PSChildName -eq $previousCode) 'Conflict changed product registration'
+    Assert-True ($registered.Count -eq 1 -and $registered[0] -eq $previousCode) 'Conflict changed product registration'
     $state = Get-ItemProperty $marker
     Assert-True ($state.PayloadSHA256 -eq $oldHash -and $state.PathOwned -eq 1) 'Conflict changed ownership'
     Assert-True ((Get-UserPath) -ceq "$managed;$extra") 'Conflict changed PATH'
