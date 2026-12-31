@@ -165,8 +165,9 @@ function Get-Products {
     $userUnmanaged = 2
     $userSid = $identity.User.Value
     foreach ($code in $productCodes) {
+        if ($inspector.ProductState($code) -ne 5) { continue }
         foreach ($entry in $inspector.ProductsEx($code, $userSid, $userUnmanaged)) {
-            if ($entry.State -eq 5) { $entry }
+            $entry
         }
     }
 }
