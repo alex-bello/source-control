@@ -72,8 +72,12 @@ $baseline = 'C:\setup-fixture\first;C:\setup-fixture\second'
 $pathKey.SetValue('Path', $baseline, [Microsoft.Win32.RegistryValueKind]::ExpandString)
 
 function Invoke-Setup([string] $Installer, [string] $InstallTag) {
-    $process = Start-Process -FilePath $Installer -Wait -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$destination`"")
-    if ($process.ExitCode -ne 0) { throw "Setup $InstallTag exited $($process.ExitCode)." }
+    $log = Join-Path $env:TEMP "setup-$InstallTag.log"
+    $process = Start-Process -FilePath $Installer -Wait -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$destination`"", "/LOG=`"$log`"")
+    if ($process.ExitCode -ne 0) {
+        $detail = if (Test-Path $log) { (Get-Content -LiteralPath $log | Select-Object -Last 12) -join ' ' } else { 'no setup log' }
+        throw "Setup $InstallTag exited $($process.ExitCode): $detail"
+    }
     if (-not (Test-Path -LiteralPath $exe)) { throw "Setup $InstallTag did not install sc.exe." }
     $version = & $exe --version
     if ($LASTEXITCODE -ne 0 -or $version -cne "sc version $InstallTag") { throw "Setup $InstallTag installed the wrong payload." }
