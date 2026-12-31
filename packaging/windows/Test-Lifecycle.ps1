@@ -218,7 +218,8 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
     $owner = Get-ItemProperty $marker
     Assert-True ($owner.InstallDir.TrimEnd('\') -eq $destination -and $owner.PathOwned -eq $Owned) 'Incorrect installation or PATH ownership'
     Assert-True ((Get-Acl $exe).Owner -eq $identity.Name) 'Expected current-user file ownership'
-    Assert-True ($owner.PayloadSHA256 -ceq (Get-FileHash $exe).Hash) 'Unexpected payload ownership digest'
+    $installedHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    Assert-True ($owner.PayloadSHA256 -ceq $installedHash) "Unexpected payload ownership digest for $ExpectedTag; marker $($owner.PayloadSHA256), executable $installedHash"
     $version = & $exe --version
     Assert-True ($LASTEXITCODE -eq 0 -and $version -ceq "sc version $ExpectedTag") 'Installed version mismatch'
     # The Windows Installer COM ProductCode member is callable in PowerShell.
