@@ -51,10 +51,13 @@ if (-not $TestUser) {
 }
 
 trap {
-    $line = $_.InvocationInfo.ScriptLineNumber
-    $identifier = $_.FullyQualifiedErrorId.Split(',')[0]
-    [IO.File]::WriteAllText("$PSScriptRoot\result.txt", "$line $identifier")
-    exit $line
+    if ($TestUser) {
+        $line = $_.InvocationInfo.ScriptLineNumber
+        $identifier = $_.FullyQualifiedErrorId.Split(',')[0]
+        [IO.File]::WriteAllText("$PSScriptRoot\result.txt", "$line $identifier")
+        exit $line
+    }
+    break
 }
 
 if (-not $TestUser -or [Security.Principal.WindowsIdentity]::GetCurrent().Name -ne "$env:COMPUTERNAME\$TestUser") {
