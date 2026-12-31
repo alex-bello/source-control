@@ -66,8 +66,16 @@ try {
     $plan = go run ./cmd/release plan
     if ($LASTEXITCODE -ne 0) { throw 'Invalid fixture plan' }
     $fixtureVersion = ($plan | ConvertFrom-Json).versions.msi
-    go build -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=$fixtureTag" -o $fixtureBinary ./cmd/sc
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to build upgrade fixture' }
+    $built = $false
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        go build -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=$fixtureTag" -o $fixtureBinary ./cmd/sc
+        if ($LASTEXITCODE -eq 0) {
+            $built = $true
+            break
+        }
+        if ($attempt -lt 3) { Start-Sleep -Seconds (5 * $attempt) }
+    }
+    if (-not $built) { throw 'Failed to build upgrade fixture after three attempts' }
 } finally {
     Pop-Location
 }
