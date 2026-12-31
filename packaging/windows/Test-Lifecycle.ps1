@@ -13,9 +13,18 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# Return one bounded diagnostic through a dedicated file. The child has
+# no permission to modify the script, installers or standalone fixture.
+function Write-Diagnostic([string] $Message) {
+    [IO.File]::WriteAllText("$PSScriptRoot\result.txt", $Message)
+}
+
 function Assert-True([bool] $Condition, [string] $Reason) {
     if (-not $Condition) {
-        if ($TestUser) { exit $MyInvocation.ScriptLineNumber }
+        if ($TestUser) {
+            Write-Diagnostic "assertion $Reason"
+            exit $MyInvocation.ScriptLineNumber
+        }
         throw $Reason
     }
 }
@@ -60,6 +69,9 @@ if ($PSCmdlet.ParameterSetName -eq 'Runner') {
         New-Item -ItemType Directory -Path $stage | Out-Null
         icacls.exe $stage /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*$($account.SID):(OI)(CI)RX" | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Failed to isolate test inputs' }
+        New-Item -ItemType File -Path "$stage\result.txt" | Out-Null
+        icacls.exe "$stage\result.txt" /grant:r "*$($account.SID):W" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to grant diagnostic write access' }
         Copy-Item -LiteralPath $PSCommandPath -Destination "$stage\check.ps1"
         Copy-Item -LiteralPath $Package -Destination "$stage\current.msi"
         Copy-Item -LiteralPath $PreviousPackage -Destination "$stage\older.msi"
@@ -72,7 +84,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Runner') {
             '-TestUser', $user, '-Tag', $Tag, '-PreviousTag', $PreviousTag
         )
         Assert-True (Test-Credential $sentinel) 'Another user credential was removed'
-        Assert-True ($child.ExitCode -eq 0) "MSI lifecycle failed at child script line $($child.ExitCode)"
+        if ($child.ExitCode -ne 0) {
+            $detail = [IO.File]::ReadAllText("$stage\result.txt") -replace '[^a-zA-Z0-9 ._()-]', '_'
+            throw "MSI lifecycle failed at child script line $($child.ExitCode) $($detail.Substring(0, [Math]::Min(180, $detail.Length)))"
+        }
         "Windows AMD64 per-user MSI $PreviousTag -> $Tag ($older -> $current): passed clean install, fresh shells, conflict, rollback, upgrade, downgrade rejection, PATH ownership, removal and credential cleanup." >> $env:GITHUB_STEP_SUMMARY
     } finally {
         cmdkey.exe "/delete:$sentinel" 2>$null | Out-Null
@@ -82,9 +97,13 @@ if ($PSCmdlet.ParameterSetName -eq 'Runner') {
     return
 }
 
-# Report just the failed line to the outer runner, never MSI logs or credentials.
+# Only emit exception identifiers, never native stderr, credential data or MSI logs.
 trap {
-    if ($PSCmdlet.ParameterSetName -eq 'User') { exit $_.InvocationInfo.ScriptLineNumber }
+    if ($PSCmdlet.ParameterSetName -eq 'User') {
+        $line = $_.InvocationInfo.ScriptLineNumber
+        Write-Diagnostic "$($_.Exception.GetType().Name) $($_.FullyQualifiedErrorId.Split(',')[0])"
+        exit $line
+    }
     break
 }
 Assert-True (-not $admin -and $TestUser -cmatch '^scmsi[a-f0-9]{10}$' -and $identity.Name -eq "$env:COMPUTERNAME\$TestUser") 'Expected the disposable standard user'
@@ -103,6 +122,9 @@ Set-Location $env:TEMP
 $destination = Join-Path $env:LOCALAPPDATA 'Programs\sc'
 $exe = Join-Path $destination 'sc.exe'
 $marker = 'HKCU:\Software\SourceControlCLI\Installer'
+# The parent uses PowerShell 7. The disposable account runs Windows
+# PowerShell 5.1 and must load its own inbox modules, including Get-FileHash.
+$env:PSModulePath = "$PSHOME\Modules;$env:ProgramFiles\WindowsPowerShell\Modules"
 $originalHash = (Get-FileHash "$PSScriptRoot\standalone.exe").Hash
 $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 $env:Path = $machinePath
@@ -126,7 +148,7 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
     $mode = if ($InputFile.StartsWith('{')) { '/x' } else { '/i' }
     $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "$mode ""$InputFile"" /qn /norestart /L*v ""$log"""
     if ($Failure) {
-        Assert-True ($process.ExitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)) "Expected installer failure at $Failure"
+        Assert-True ($process.ExitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)) "Expected installer failure at $Failure (exit $($process.ExitCode))"
     } else {
         Assert-True ($process.ExitCode -eq 0) "$mode $InputFile returned $($process.ExitCode)"
     }
