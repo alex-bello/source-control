@@ -89,12 +89,18 @@ trap {
 }
 Assert-True (-not $admin -and $TestUser -cmatch '^scmsi[a-f0-9]{10}$' -and $identity.Name -eq "$env:COMPUTERNAME\$TestUser") 'Expected the disposable standard user'
 Remove-Item Env:GITHUB_TOKEN, Env:GH_TOKEN, Env:FORGEJO_TOKEN -ErrorAction SilentlyContinue
-$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
-$env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
+# A first logon without Explorer can have an initialized profile but no
+# AppData folders yet. Never inherit the parent runner's temp or data paths.
 $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
 Assert-True ((Split-Path $env:USERPROFILE -Leaf) -eq $TestUser) 'Wrong profile loaded'
-$env:TEMP = $env:TMP = Join-Path $env:LOCALAPPDATA 'Temp'
-New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData', 'Create')
+$env:APPDATA = [Environment]::GetFolderPath('ApplicationData', 'Create')
+foreach ($folder in @($env:LOCALAPPDATA, $env:APPDATA)) {
+    Assert-True ($folder.StartsWith("$env:USERPROFILE\", [StringComparison]::OrdinalIgnoreCase)) 'Expected a profile-local data folder'
+}
+$env:TEMP = [IO.Path]::Combine($env:LOCALAPPDATA, 'Temp')
+$env:TMP = $env:TEMP
+[void] [IO.Directory]::CreateDirectory($env:TEMP)
 Set-Location $env:TEMP
 $destination = Join-Path $env:LOCALAPPDATA 'Programs\sc'
 $exe = Join-Path $destination 'sc.exe'
