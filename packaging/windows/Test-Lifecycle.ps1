@@ -158,13 +158,14 @@ function Set-UserPath([string] $Value) {
     $environmentKey.SetValue('Path', $Value, [Microsoft.Win32.RegistryValueKind]::ExpandString)
 }
 
-# Enumerate only this user's unmanaged MSI context. A null SID selects
-# the caller. This avoids the unscoped ProductState cache across upgrades.
+# Enumerate only this user's unmanaged MSI context. Keep each Product object:
+# its InstallProperty calls retain the SID and context needed to query MSI.
+# A null SID selects the caller and avoids the unscoped ProductState cache.
 function Get-Products {
     $userUnmanaged = 2
     foreach ($code in $productCodes) {
         foreach ($entry in $inspector.ProductsEx($code, '', $userUnmanaged)) {
-            $entry.ProductCode
+            $entry
         }
     }
 }
@@ -197,17 +198,17 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
     $registeredInfo = ($productCodes | ForEach-Object { $inspector.ProductState($_) }) -join ','
     Assert-True ($products.Count -eq 1) "Expected one registration for $ExpectedTag, found $($products.Count), states $registeredInfo, binary $(Test-Path $exe), marker $(Test-Path $marker)"
     $product = $products[0]
-    Assert-True ($inspector.ProductInfo($product, 'AssignmentType') -eq '0') 'Expected per-user registration'
-    Assert-True ($inspector.ProductInfo($product, 'InstalledProductName') -eq 'Source Control CLI') 'Incorrect Installed apps name'
-    Assert-True ($inspector.ProductInfo($product, 'VersionString') -eq $Expected.ToString()) 'Unexpected Installed apps version'
-    Assert-True (Test-Path -LiteralPath $inspector.ProductInfo($product, 'LocalPackage')) 'No cached MSI for removal'
+    Assert-True ($product.InstallProperty('AssignmentType') -eq '0') 'Expected per-user registration'
+    Assert-True ($product.InstallProperty('ProductName') -eq 'Source Control CLI') 'Incorrect Installed apps name'
+    Assert-True ($product.InstallProperty('VersionString') -eq $Expected.ToString()) 'Unexpected Installed apps version'
+    Assert-True (Test-Path -LiteralPath $product.InstallProperty('LocalPackage')) 'No cached MSI for removal'
     $owner = Get-ItemProperty $marker
     Assert-True ($owner.InstallDir.TrimEnd('\') -eq $destination -and $owner.PathOwned -eq $Owned) 'Incorrect installation or PATH ownership'
     Assert-True ((Get-Acl $exe).Owner -eq $identity.Name) 'Expected current-user file ownership'
     Assert-True ($owner.PayloadSHA256 -ceq (Get-FileHash $exe).Hash) 'Unexpected payload ownership digest'
     $version = & $exe --version
     Assert-True ($LASTEXITCODE -eq 0 -and $version -ceq "sc version $ExpectedTag") 'Installed version mismatch'
-    return $product
+    return $product.ProductCode
 }
 
 function Assert-Removed([string] $ExpectedPath) {
@@ -325,7 +326,7 @@ foreach ($attempt in @($previousCode, $latest)) {
     Invoke-Msi $attempt "Unmanaged destination: $exe"
     Assert-True ((Get-FileHash $exe).Hash -eq $originalHash) 'Manual replacement changed'
     $registered = @(Get-Products)
-    Assert-True ($registered.Count -eq 1 -and $registered[0] -eq $previousCode) 'Conflict changed product registration'
+    Assert-True ($registered.Count -eq 1 -and $registered[0].ProductCode -eq $previousCode) 'Conflict changed product registration'
     $state = Get-ItemProperty $marker
     Assert-True ($state.PayloadSHA256 -eq $oldHash -and $state.PathOwned -eq 1) 'Conflict changed ownership'
     Assert-True ((Get-UserPath) -ceq "$managed;$extra") 'Conflict changed PATH'
