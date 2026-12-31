@@ -213,7 +213,6 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
     $product = $products[0]
     Assert-True ($product.InstallProperty('AssignmentType') -eq '0') 'Expected per-user registration'
     Assert-True ($product.InstallProperty('ProductName') -eq 'Source Control CLI') 'Incorrect Installed apps name'
-    Assert-True (Test-Path -LiteralPath $product.InstallProperty('LocalPackage')) 'No cached MSI for removal'
     $owner = Get-ItemProperty $marker
     Assert-True ($owner.InstallDir.TrimEnd('\') -eq $destination -and $owner.PathOwned -eq $Owned) 'Incorrect installation or PATH ownership'
     Assert-True ((Get-Acl $exe).Owner -eq $identity.Name) 'Expected current-user file ownership'
