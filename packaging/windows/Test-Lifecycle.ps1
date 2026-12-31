@@ -216,7 +216,9 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
     Assert-True ($owner.PayloadSHA256 -ceq (Get-FileHash $exe).Hash) 'Unexpected payload ownership digest'
     $version = & $exe --version
     Assert-True ($LASTEXITCODE -eq 0 -and $version -ceq "sc version $ExpectedTag") 'Installed version mismatch'
-    return $product.ProductCode
+    # The Windows Installer COM ProductCode member is callable in PowerShell.
+    # Invoke it to get the GUID used by msiexec /x.
+    return $product.ProductCode()
 }
 
 function Assert-Removed([string] $ExpectedPath) {
@@ -335,7 +337,7 @@ foreach ($attempt in @($previousCode, $latest)) {
     Invoke-Msi $attempt "Unmanaged destination: $exe"
     Assert-True ((Get-FileHash $exe).Hash -eq $originalHash) 'Manual replacement changed'
     $registered = @(Get-Products)
-    Assert-True ($registered.Count -eq 1 -and $registered[0].ProductCode -eq $previousCode) 'Conflict changed product registration'
+    Assert-True ($registered.Count -eq 1 -and $registered[0].ProductCode() -eq $previousCode) 'Conflict changed product registration'
     $state = Get-ItemProperty $marker
     Assert-True ($state.PayloadSHA256 -eq $oldHash -and $state.PathOwned -eq 1) 'Conflict changed ownership'
     Assert-True ((Get-UserPath) -ceq "$managed;$extra") 'Conflict changed PATH'
