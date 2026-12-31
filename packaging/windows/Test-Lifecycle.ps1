@@ -178,8 +178,9 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
     $mode = if ($isProductCode) { '/x' } else { '/i' }
     $target = if ($isProductCode) { "{$($productCode.ToString())}" } else { $InputFile }
     $targetKind = if ($isProductCode) { 'product code' } else { 'package path' }
-    $null = & msiexec.exe $mode $target /qn /norestart /L*v $log
-    $exitCode = $LASTEXITCODE
+    $arguments = "$mode ""$target"" /qn /norestart /L*v ""$log"""
+    $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList $arguments
+    $exitCode = $process.ExitCode
     # Export only action names, numeric codes and the fixture path. Installer logs contain
     # environment data and stay inside the disposable account.
     $action = 'unknown'
@@ -193,7 +194,8 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
         if ($details) { $action = ($details | Select-Object -Unique) -join ' ' }
     }
     if ($Failure) {
-        Assert-True ($exitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)) "Expected failure (exit $exitCode, action $action) $Failure"
+        $failureFound = (Test-Path $log) -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)
+        Assert-True ($exitCode -eq 1603 -and $failureFound) "MSI call $script:msiInvocation ($mode, $targetKind) expected exit 1603 and failure marker, got exit $exitCode, marker $failureFound, action $action"
     } else {
         Assert-True ($exitCode -eq 0) "MSI call $script:msiInvocation ($mode, $targetKind) returned $exitCode, action $action"
     }
