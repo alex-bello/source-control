@@ -164,12 +164,17 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
     $log = Join-Path $env:TEMP 'installation.log'
     $mode = if ($InputFile.StartsWith('{')) { '/x' } else { '/i' }
     $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "$mode ""$InputFile"" /qn /norestart /L*v ""$log"""
-    # Export only the first failing action name. Installer logs contain
+    # Export only action names, numeric codes and the fixture path. Installer logs contain
     # environment data and stay inside the disposable account.
     $action = 'unknown'
     if ($process.ExitCode -ne 0 -and (Test-Path $log)) {
-        $match = Select-String -LiteralPath $log -Pattern '^Action ended [0-9:]+: ([A-Za-z0-9_]+)\. Return value 3\.' | Select-Object -First 1
-        if ($match) { $action = $match.Matches[0].Groups[1].Value }
+        $details = Select-String -LiteralPath $log -Pattern @(
+            '^Action ended [0-9:]+: ([A-Za-z0-9_]+)\. Return value 3\.',
+            'CustomAction (\w+) returned actual error code (\d+)',
+            'Error (\d{3,5})\.',
+            'Property\([SC]\): InstallDir = ([A-Za-z]:\\[a-zA-Z0-9_. \\-]+)$'
+        ) | ForEach-Object { $_.Matches[0].Groups | Select-Object -Skip 1 -ExpandProperty Value }
+        if ($details) { $action = ($details | Select-Object -Unique) -join ' ' }
     }
     if ($Failure) {
         Assert-True ($process.ExitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)) "Expected failure (exit $($process.ExitCode), action $action) $Failure"

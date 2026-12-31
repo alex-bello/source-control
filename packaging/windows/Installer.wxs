@@ -9,19 +9,21 @@
     <Launch Condition="NOT RollbackDisabled" Message="Enable Windows Installer rollback before installing or removing sc." />
     <MediaTemplate EmbedCab="yes" />
 
-    <!-- In per-user context Windows Installer resolves ProgramFiles64Folder
-         to FOLDERID_UserProgramFiles (%LOCALAPPDATA%\Programs). -->
-    <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="InstallDir" Name="sc">
-        <Component Id="Command" Guid="{814185CC-F157-41F5-A5AC-A71D71DD4F85}">
-          <File Id="Executable" Name="sc.exe" Source="$(var.Binary)" />
-          <RegistryKey Root="HKCU" Key="Software\SourceControlCLI\Installer">
-            <RegistryValue Name="InstallDir" Type="string" Value="[InstallDir]" KeyPath="yes" />
-            <RegistryValue Name="PayloadSHA256" Type="string" Value="$(var.PayloadSHA256)" />
-            <RegistryValue Name="PathOwned" Type="integer" Value="[PathOwned]" />
-          </RegistryKey>
-          <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
-        </Component>
+    <!-- Anchor explicitly to the owning user's local profile, including on
+         Server hosts where the user Programs known folder may be unavailable. -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="InstallDir" Name="sc">
+          <Component Id="Command" Guid="{814185CC-F157-41F5-A5AC-A71D71DD4F85}">
+            <File Id="Executable" Name="sc.exe" Source="$(var.Binary)" />
+            <RegistryKey Root="HKCU" Key="Software\SourceControlCLI\Installer">
+              <RegistryValue Name="InstallDir" Type="string" Value="[InstallDir]" KeyPath="yes" />
+              <RegistryValue Name="PayloadSHA256" Type="string" Value="$(var.PayloadSHA256)" />
+              <RegistryValue Name="PathOwned" Type="integer" Value="[PathOwned]" />
+            </RegistryKey>
+            <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
+          </Component>
+        </Directory>
       </Directory>
     </StandardDirectory>
     <Feature Id="CLI">
