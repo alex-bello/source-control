@@ -14,7 +14,7 @@
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="UserPrograms" Name="Programs">
         <Directory Id="InstallDir" Name="sc">
-          <Component Id="Command" Guid="{814185CC-F157-41F5-A5AC-A71D71DD4F85}">
+          <Component Id="Command" Guid="$(var.ComponentCode)">
             <File Id="Executable" Name="sc.exe" Source="$(var.Binary)" />
             <RegistryKey Root="HKCU" Key="Software\SourceControlCLI\Installer">
               <RegistryValue Name="InstallDir" Type="string" Value="[InstallDir]" KeyPath="yes" />
