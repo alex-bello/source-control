@@ -171,16 +171,19 @@ function Get-Products {
 }
 
 function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
+    $script:msiInvocation++
     $log = Join-Path $env:TEMP 'installation.log'
     $productCode = [guid]::Empty
     $isProductCode = [guid]::TryParse($InputFile, [ref] $productCode)
     $mode = if ($isProductCode) { '/x' } else { '/i' }
     $target = if ($isProductCode) { "{$($productCode.ToString())}" } else { $InputFile }
-    $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "$mode ""$target"" /qn /norestart /L*v ""$log"""
+    $targetKind = if ($isProductCode) { 'product code' } else { 'package path' }
+    $null = & msiexec.exe $mode $target /qn /norestart /L*v $log
+    $exitCode = $LASTEXITCODE
     # Export only action names, numeric codes and the fixture path. Installer logs contain
     # environment data and stay inside the disposable account.
     $action = 'unknown'
-    if ($process.ExitCode -ne 0 -and (Test-Path $log)) {
+    if ($exitCode -ne 0 -and (Test-Path $log)) {
         $details = Select-String -LiteralPath $log -Pattern @(
             '^Action ended [0-9:]+: ([A-Za-z0-9_]+)\. Return value 3\.',
             'CustomAction (\w+) returned actual error code (\d+)',
@@ -190,9 +193,9 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
         if ($details) { $action = ($details | Select-Object -Unique) -join ' ' }
     }
     if ($Failure) {
-        Assert-True ($process.ExitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)) "Expected failure (exit $($process.ExitCode), action $action) $Failure"
+        Assert-True ($exitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)) "Expected failure (exit $exitCode, action $action) $Failure"
     } else {
-        Assert-True ($process.ExitCode -eq 0) "$mode returned $($process.ExitCode), action $action"
+        Assert-True ($exitCode -eq 0) "MSI call $script:msiInvocation ($mode, $targetKind) returned $exitCode, action $action"
     }
 }
 
@@ -261,6 +264,7 @@ function Assert-Retained {
 
 $latest = "$PSScriptRoot\current.msi"
 $previous = "$PSScriptRoot\older.msi"
+$script:msiInvocation = 0
 $inspector = New-Object -ComObject WindowsInstaller.Installer
 foreach ($msi in @($latest, $previous, "$PSScriptRoot\rollback.msi")) {
     $db = $inspector.OpenDatabase($msi, 0)
