@@ -158,24 +158,15 @@ function Set-UserPath([string] $Value) {
     $environmentKey.SetValue('Path', $Value, [Microsoft.Win32.RegistryValueKind]::ExpandString)
 }
 
+# Enumerate only this user's unmanaged MSI context. A null SID selects
+# the caller. This avoids the unscoped ProductState cache across upgrades.
 function Get-Products {
-    # The caller opened the source databases before any msiexec calls.
-    # Query from a fresh client so install/uninstall cycles in this profile
-    # cannot reuse an earlier view of the Installer registration.
-    $probe = @'
-$ErrorActionPreference = 'Stop'
-$client = New-Object -ComObject WindowsInstaller.Installer
-foreach ($id in $args) {
-    $state = $client.ProductState($id)
-    if ($state -eq 5) { $id }
-    elseif ($state -ne -1) { throw "Unexpected registration state $state" }
-}
-'@
-    $check = Join-Path $env:TEMP 'products.ps1'
-    Set-Content -Encoding Ascii -LiteralPath $check -Value $probe
-    $codes = & "$PSHOME\powershell.exe" -NoProfile -NonInteractive -File $check @productCodes
-    Assert-True ($LASTEXITCODE -eq 0) 'Could not inspect registration in a fresh user process'
-    $codes
+    $userUnmanaged = 2
+    foreach ($code in $productCodes) {
+        foreach ($entry in $inspector.ProductsEx($code, '', $userUnmanaged)) {
+            $entry.ProductCode
+        }
+    }
 }
 
 function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
@@ -203,14 +194,13 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
 
 function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Owned) {
     $products = @(Get-Products)
-    $registeredInfo = ($productCodes | ForEach-Object { $inspector.ProductState($_) }) -join ","
+    $registeredInfo = ($productCodes | ForEach-Object { $inspector.ProductState($_) }) -join ','
     Assert-True ($products.Count -eq 1) "Expected one registration for $ExpectedTag, found $($products.Count), states $registeredInfo, binary $(Test-Path $exe), marker $(Test-Path $marker)"
     $product = $products[0]
-    $client = New-Object -ComObject WindowsInstaller.Installer
-    Assert-True ($client.ProductInfo($product, 'AssignmentType') -eq '0') 'Expected per-user registration'
-    Assert-True ($client.ProductInfo($product, 'InstalledProductName') -eq 'Source Control CLI') 'Incorrect Installed apps name'
-    Assert-True ($client.ProductInfo($product, 'VersionString') -eq $Expected.ToString()) 'Unexpected Installed apps version'
-    Assert-True (Test-Path -LiteralPath $client.ProductInfo($product, 'LocalPackage')) 'No cached MSI for removal'
+    Assert-True ($inspector.ProductInfo($product, 'AssignmentType') -eq '0') 'Expected per-user registration'
+    Assert-True ($inspector.ProductInfo($product, 'InstalledProductName') -eq 'Source Control CLI') 'Incorrect Installed apps name'
+    Assert-True ($inspector.ProductInfo($product, 'VersionString') -eq $Expected.ToString()) 'Unexpected Installed apps version'
+    Assert-True (Test-Path -LiteralPath $inspector.ProductInfo($product, 'LocalPackage')) 'No cached MSI for removal'
     $owner = Get-ItemProperty $marker
     Assert-True ($owner.InstallDir.TrimEnd('\') -eq $destination -and $owner.PathOwned -eq $Owned) 'Incorrect installation or PATH ownership'
     Assert-True ((Get-Acl $exe).Owner -eq $identity.Name) 'Expected current-user file ownership'
