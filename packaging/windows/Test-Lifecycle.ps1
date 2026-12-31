@@ -228,7 +228,8 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
 }
 
 function Assert-Removed([string] $ExpectedPath) {
-    Assert-True (-not (Test-Path $exe)) 'Installed product executable remains'
+    $remainingHash = if (Test-Path -LiteralPath $exe) { (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash } else { '' }
+    Assert-True (-not $remainingHash) "MSI call $script:msiInvocation left an executable; hash $remainingHash, expected PATH $ExpectedPath"
     Assert-True (-not (Get-ItemProperty $marker -Name InstallDir, PathOwned, PayloadSHA256 -ErrorAction SilentlyContinue)) 'Stale installer ownership'
     Assert-True ((Get-UserPath) -ceq $ExpectedPath) 'Uninstall changed unrelated PATH entries'
     Assert-True ([Environment]::GetEnvironmentVariable('Path','Machine') -ceq $machinePath) 'Machine PATH changed'
