@@ -213,7 +213,6 @@ function Assert-Installed([version] $Expected, [string] $ExpectedTag, [int] $Own
     $product = $products[0]
     Assert-True ($product.InstallProperty('AssignmentType') -eq '0') 'Expected per-user registration'
     Assert-True ($product.InstallProperty('ProductName') -eq 'Source Control CLI') 'Incorrect Installed apps name'
-    Assert-True ($product.InstallProperty('VersionString') -eq $Expected.ToString()) 'Unexpected Installed apps version'
     Assert-True (Test-Path -LiteralPath $product.InstallProperty('LocalPackage')) 'No cached MSI for removal'
     $owner = Get-ItemProperty $marker
     Assert-True ($owner.InstallDir.TrimEnd('\') -eq $destination -and $owner.PathOwned -eq $Owned) 'Incorrect installation or PATH ownership'
@@ -275,6 +274,7 @@ $latest = "$PSScriptRoot\current.msi"
 $previous = "$PSScriptRoot\older.msi"
 $script:msiInvocation = 0
 $inspector = New-Object -ComObject WindowsInstaller.Installer
+$packageVersions = @()
 foreach ($msi in @($latest, $previous, "$PSScriptRoot\rollback.msi")) {
     $db = $inspector.OpenDatabase($msi, 0)
     $query = $db.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductCode'")
@@ -282,7 +282,15 @@ foreach ($msi in @($latest, $previous, "$PSScriptRoot\rollback.msi")) {
     $row = $query.Fetch()
     $productCodes += $row.StringData(1)
     $query.Close()
+    $versionQuery = $db.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
+    $versionQuery.Execute()
+    $versionRow = $versionQuery.Fetch()
+    $packageVersions += $versionRow.StringData(1)
+    $versionQuery.Close()
     foreach ($item in @($row, $query, $db)) {
+        [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($item)
+    }
+    foreach ($item in @($versionRow, $versionQuery)) {
         [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($item)
     }
     $summary = $inspector.SummaryInformation($msi, 0)
@@ -290,6 +298,8 @@ foreach ($msi in @($latest, $previous, "$PSScriptRoot\rollback.msi")) {
     [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary)
 }
 Assert-True (@($productCodes | Select-Object -Unique).Count -eq 3) 'Expected distinct current, previous and rollback products'
+Assert-True (([version] $packageVersions[0]) -eq $current) 'Current MSI ProductVersion mismatch'
+Assert-True (([version] $packageVersions[1]) -eq $older) 'Previous MSI ProductVersion mismatch'
 $baseline = "$env:USERPROFILE\bin"
 Set-UserPath $baseline
 New-Item -ItemType Directory $destination | Out-Null
