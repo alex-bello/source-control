@@ -60,6 +60,12 @@ if ($PSCmdlet.ParameterSetName -eq 'Runner') {
     $user = 'scmsi' + [guid]::NewGuid().ToString('N').Substring(0, 10)
     $stage = Join-Path $env:ProgramData $user
     $secret = ConvertTo-SecureString ([guid]::NewGuid().ToString('N') + 'Z!7') -AsPlainText -Force
+    # Server defaults can block unmanaged per-user packages (MSI 1625).
+    # Model a desktop only on this disposable VM. Do not override an explicit
+    # policy or enable elevated installs for the standard account.
+    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+    $desktopDefault = $false
+    $server = (Get-CimInstance Win32_OperatingSystem).ProductType -ne 1
     $account = New-LocalUser -Name $user -Password $secret
     $sentinel = "source-control:github@https://$user.invalid"
     try {
@@ -79,6 +85,16 @@ if ($PSCmdlet.ParameterSetName -eq 'Runner') {
         Copy-Item -LiteralPath $Binary -Destination "$stage\standalone.exe"
         New-FixtureCredential $sentinel
         $credential = [pscredential]::new("$env:COMPUTERNAME\$user", $secret)
+        if ($server) {
+            $setting = if (Test-Path $policy) { (Get-Item $policy).GetValue('DisableMSI') }
+            if ($null -eq $setting) {
+                if (-not (Test-Path $policy)) { New-Item -Path $policy -Force | Out-Null }
+                New-ItemProperty -LiteralPath $policy -Name DisableMSI -PropertyType DWord -Value 0 | Out-Null
+                $desktopDefault = $true
+            } elseif ($setting -ne 0) {
+                throw 'Runner policy disallows unmanaged per-user MSI packages'
+            }
+        }
         $child = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Credential $credential -LoadUserProfile -WorkingDirectory $stage -PassThru -Wait -ArgumentList @(
             '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}\check.ps1"' -f $stage),
             '-TestUser', $user, '-Tag', $Tag, '-PreviousTag', $PreviousTag
@@ -90,6 +106,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Runner') {
         }
         "Windows AMD64 per-user MSI $PreviousTag -> $Tag ($older -> $current): passed clean install, fresh shells, conflict, rollback, upgrade, downgrade rejection, PATH ownership, removal and credential cleanup." >> $env:GITHUB_STEP_SUMMARY
     } finally {
+        if ($desktopDefault) { Remove-ItemProperty -LiteralPath $policy -Name DisableMSI }
         cmdkey.exe "/delete:$sentinel" 2>$null | Out-Null
         Remove-LocalUser -SID $account.SID
         if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
@@ -147,10 +164,17 @@ function Invoke-Msi([string] $InputFile, [string] $Failure = '') {
     $log = Join-Path $env:TEMP 'installation.log'
     $mode = if ($InputFile.StartsWith('{')) { '/x' } else { '/i' }
     $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "$mode ""$InputFile"" /qn /norestart /L*v ""$log"""
+    # Export only the first failing action name. Installer logs contain
+    # environment data and stay inside the disposable account.
+    $action = 'unknown'
+    if ($process.ExitCode -ne 0 -and (Test-Path $log)) {
+        $match = Select-String -LiteralPath $log -Pattern '^Action ended [0-9:]+: ([A-Za-z0-9_]+)\. Return value 3\.' | Select-Object -First 1
+        if ($match) { $action = $match.Matches[0].Groups[1].Value }
+    }
     if ($Failure) {
-        Assert-True ($process.ExitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)) "Expected installer failure at $Failure (exit $($process.ExitCode))"
+        Assert-True ($process.ExitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $Failure -Quiet)) "Expected failure (exit $($process.ExitCode), action $action) $Failure"
     } else {
-        Assert-True ($process.ExitCode -eq 0) "$mode $InputFile returned $($process.ExitCode)"
+        Assert-True ($process.ExitCode -eq 0) "$mode returned $($process.ExitCode), action $action"
     }
 }
 
