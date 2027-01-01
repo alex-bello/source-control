@@ -12,7 +12,13 @@ expected_arch=@SC_PACKAGE_ARCH@
 
 exists() { [[ -e "$1" || -L "$1" ]]; }
 hash_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
-fail() { echo "source-control-cli package: $*" >&2; exit 1; }
+log_error() { /usr/bin/logger -p install.err -t source-control-cli-preinstall "$*" || true; }
+fail() {
+  log_error "$*"
+  echo "source-control-cli preinstall: $*" >&2
+  exit 1
+}
+trap 'status=$?; detail="command failed at line ${LINENO}: ${BASH_COMMAND} (status ${status})"; echo "source-control-cli preinstall: $detail" >&2; log_error "$detail"; exit "$status"' ERR
 
 recover_managed_backup() {
   [[ -e "$backup" || -L "$backup" ]] || return 0
