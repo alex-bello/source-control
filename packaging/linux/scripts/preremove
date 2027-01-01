@@ -1,0 +1,59 @@
+#!/bin/sh
+# Leave modified or foreign package destinations in place on removal.
+set -eu
+binary=/usr/bin/sc
+manifest=/usr/share/source-control-cli/manifest
+
+# RPM passes the number of installed package versions that will remain after
+# the transaction: upgrades pass a positive value, final removal passes zero.
+# The new package's preinstall already checked the old payload before RPM
+# replaced it, so the old package's upgrade-time %preun must not inspect the
+# new files against the old manifest.
+if ! command -v dpkg-query >/dev/null 2>&1 && [ "${1:-0}" -gt 0 ]; then
+  exit 0
+fi
+
+package_owner() {
+  path=$1
+  if command -v dpkg-query >/dev/null 2>&1; then
+    dpkg-query -S "$path" 2>/dev/null | sed -n '1s/: .*//p' || true
+  elif command -v rpm >/dev/null 2>&1; then
+    rpm -qf --qf '%{NAME}' "$path" 2>/dev/null || true
+  else
+    echo "cannot verify package ownership for $path" >&2
+    return 1
+  fi
+}
+
+if [ ! -e "$binary" ] && [ ! -L "$binary" ] && [ ! -e "$manifest" ] && [ ! -L "$manifest" ]; then
+  exit 0
+fi
+if [ -L "$manifest" ] || [ ! -f "$manifest" ] || [ "$(package_owner "$manifest")" != source-control-cli ]; then
+  echo "refusing to remove package with a foreign, missing, or non-regular ownership manifest" >&2
+  exit 1
+fi
+if command -v dpkg-query >/dev/null 2>&1; then
+  verify=$(dpkg --verify source-control-cli 2>/dev/null || true)
+  if printf '%s\n' "$verify" | grep -Fq "$manifest"; then
+    echo "refusing to remove modified ownership manifest $manifest" >&2
+    exit 1
+  fi
+else
+  verify=$(rpm -Vf "$manifest" 2>/dev/null || true)
+  if [ -n "$verify" ]; then
+    echo "refusing to remove modified ownership manifest $manifest" >&2
+    exit 1
+  fi
+fi
+
+if [ -e "$binary" ] || [ -L "$binary" ]; then
+  if [ -L "$binary" ] || [ ! -f "$binary" ] || [ "$(package_owner "$binary")" != source-control-cli ]; then
+    echo "refusing to remove a foreign or non-regular $binary" >&2
+    exit 1
+  fi
+  expected=$(sed -n 's/^sha256=\([0-9a-f]\{64\}\)$/\1/p' "$manifest")
+  if [ -z "$expected" ] || [ "$(sha256sum -- "$binary" | cut -d' ' -f1)" != "$expected" ]; then
+    echo "refusing to remove modified managed file $binary; restore the verified package first" >&2
+    exit 1
+  fi
+fi

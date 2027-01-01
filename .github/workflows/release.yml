@@ -9,6 +9,7 @@ on:
       - "go/**"
       - "packaging/windows/**"
       - "packaging/macos/**"
+      - "packaging/linux/**"
       - "README.md"
 
 permissions:
@@ -183,6 +184,120 @@ jobs:
           SC_PACKAGE_DEBUG_LOG="$RUNNER_TEMP/sc-package-hook-debug.log" ./packaging/macos/Build.sh "fixture/sc-darwin-$ARCH" v0.0.0-rc.1 "$ARCH" "fixture/sc-v0.0.0-rc.1-darwin-$ARCH.pkg"
           SC_PACKAGE_TEST_FAIL_AFTER_BINARY=1 SC_PACKAGE_DEBUG_LOG="$RUNNER_TEMP/sc-package-hook-debug.log" ./packaging/macos/Build.sh "standalone/sc-darwin-$ARCH" v255.255.654 "$ARCH" "fixture/sc-v255.255.654-failing-darwin-$ARCH.pkg"
           ./packaging/macos/Test-Lifecycle.sh "packages/sc-$VERSION-darwin-$ARCH.pkg" "fixture/sc-v0.0.0-rc.1-darwin-$ARCH.pkg" "fixture/sc-v255.255.654-failing-darwin-$ARCH.pkg" "standalone/sc-darwin-$ARCH" "$VERSION"
+
+  linux-package:
+    needs: [plan, validate]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            packager: deb
+          - arch: amd64
+            runner: ubuntu-latest
+            packager: rpm
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            packager: deb
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            packager: rpm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact }}
+          merge-multiple: true
+          path: standalone
+      - name: Install pinned nFPM
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.0
+          nfpm --version | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify runner architecture and build Linux package
+        env:
+          ARCH: ${{ matrix.arch }}
+          PACKAGER: ${{ matrix.packager }}
+        run: |
+          expected=x86_64
+          if [[ "$ARCH" == arm64 ]]; then expected=aarch64; fi
+          actual=$(uname -m)
+          if [[ "$actual" != "$expected" ]]; then
+            echo "Expected native $expected Linux runner, got $actual" >&2
+            exit 1
+          fi
+          (cd go && go run ./cmd/release plan > "$RUNNER_TEMP/plan.json")
+          name=$(jq -er --arg arch "$ARCH" --arg packager "$PACKAGER" '.packages[] | select(.goos == "linux" and .goarch == $arch and (.name | endswith("." + $packager))) | .name' "$RUNNER_TEMP/plan.json")
+          nfpm --version
+          ./packaging/linux/Build.sh "standalone/sc-linux-$ARCH" "$VERSION" "$ARCH" "$PACKAGER" "packages/$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-package-${{ matrix.packager }}-${{ matrix.arch }}
+          path: packages/*
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-lifecycle:
+    needs: [plan, validate, linux-package]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            packager: deb
+          - arch: amd64
+            runner: ubuntu-latest
+            packager: rpm
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            packager: deb
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            packager: rpm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact }}
+          merge-multiple: true
+          path: standalone
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-package-${{ matrix.packager }}-${{ matrix.arch }}
+          path: packages
+      - name: Install pinned nFPM for fixtures
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.0
+          nfpm --version | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Test native package lifecycle and recovery
+        env:
+          ARCH: ${{ matrix.arch }}
+          PACKAGER: ${{ matrix.packager }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          expected=x86_64
+          if [[ "$ARCH" == arm64 ]]; then expected=aarch64; fi
+          actual=$(uname -m)
+          if [[ "$actual" != "$expected" ]]; then
+            echo "Expected native $expected Linux runner, got $actual" >&2
+            exit 1
+          fi
+          name=$(find packages -maxdepth 1 -type f -name "sc-$VERSION-linux-$ARCH.$PACKAGER" -print -quit)
+          test -n "$name"
+          ./packaging/linux/Test-Lifecycle.sh "$name" "standalone/sc-linux-$ARCH" "$VERSION" "$ARCH" "$PACKAGER" "$RUNNER_TEMP/linux-lifecycle"
 
   build:
     needs: plan

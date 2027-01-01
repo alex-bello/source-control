@@ -1,0 +1,63 @@
+#!/bin/sh
+# Refuse unmanaged or modified package destinations, including dangling links.
+set -eu
+binary=/usr/bin/sc
+manifest=/usr/share/source-control-cli/manifest
+
+package_owner() {
+  path=$1
+  if command -v dpkg-query >/dev/null 2>&1; then
+    dpkg-query -S "$path" 2>/dev/null | sed -n '1s/: .*//p' || true
+  elif command -v rpm >/dev/null 2>&1; then
+    rpm -qf --qf '%{NAME}' "$path" 2>/dev/null || true
+  else
+    echo "cannot verify package ownership for $path" >&2
+    return 1
+  fi
+}
+
+check_manifest() {
+  if [ -L "$manifest" ] || [ ! -f "$manifest" ]; then
+    echo "refusing package operation without a regular ownership manifest at $manifest" >&2
+    exit 1
+  fi
+  if [ "$(package_owner "$manifest")" != source-control-cli ]; then
+    echo "refusing package operation on unmanaged manifest $manifest" >&2
+    exit 1
+  fi
+  if command -v dpkg-query >/dev/null 2>&1; then
+    verify=$(dpkg --verify source-control-cli 2>/dev/null || true)
+    if printf '%s\n' "$verify" | grep -Fq "$manifest"; then
+      echo "refusing package operation with modified ownership manifest $manifest" >&2
+      exit 1
+    fi
+  else
+    verify=$(rpm -Vf "$manifest" 2>/dev/null || true)
+    if [ -n "$verify" ]; then
+      echo "refusing package operation with modified ownership manifest $manifest" >&2
+      exit 1
+    fi
+  fi
+}
+
+if [ ! -e "$binary" ] && [ ! -L "$binary" ]; then
+  if [ ! -e "$manifest" ] && [ ! -L "$manifest" ]; then
+    exit 0
+  fi
+  check_manifest
+  exit 0
+fi
+if [ -L "$binary" ] || [ ! -f "$binary" ]; then
+  echo "refusing to replace unmanaged or non-regular $binary; remove it after review" >&2
+  exit 1
+fi
+if [ "$(package_owner "$binary")" != source-control-cli ]; then
+  echo "refusing to replace unmanaged $binary; the existing file is not owned by source-control-cli" >&2
+  exit 1
+fi
+check_manifest
+expected=$(sed -n 's/^sha256=\([0-9a-f]\{64\}\)$/\1/p' "$manifest")
+if [ -z "$expected" ] || [ "$(sha256sum -- "$binary" | cut -d' ' -f1)" != "$expected" ]; then
+  echo "refusing to replace modified managed file $binary; restore the previous verified package first" >&2
+  exit 1
+fi
