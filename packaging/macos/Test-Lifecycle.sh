@@ -58,13 +58,13 @@ trap 'sudo /bin/rm -f "$sentinel"; /bin/rm -f "$user_sentinel"' EXIT
 
 run_injected_failure() {
   local label=$1 installer_output
-  if installer_output=$(sudo -n /usr/sbin/installer -pkg "$failing" -target / 2>&1); then
+  if installer_output=$(sudo -n /usr/sbin/installer -dumplog -pkg "$failing" -target / 2>&1); then
     echo "fault-injected $label unexpectedly succeeded" >&2
     exit 1
   fi
   printf '%s\n' "$installer_output" > "$RUNNER_TEMP/failing-$label.log"
   if ! /usr/bin/grep -Fq 'injected lifecycle failure after executable replacement' "$RUNNER_TEMP/failing-$label.log"; then
-    echo "failure package did not reach its injected postinstall failure ($label)" >&2
+    echo "failure package did not report its injected postinstall failure ($label); installer log follows:" >&2
     /bin/cat "$RUNNER_TEMP/failing-$label.log" >&2
     exit 1
   fi
@@ -72,7 +72,7 @@ run_injected_failure() {
 
 # A foreign destination must block installation without changing it.
 printf 'unmanaged sc\n' | sudo tee "$binary" >/dev/null
-if sudo -n /usr/sbin/installer -pkg "$previous" -target /; then
+if sudo -n /usr/sbin/installer -dumplog -pkg "$previous" -target /; then
   echo "installer unexpectedly replaced an unmanaged executable" >&2
   exit 1
 fi
@@ -103,7 +103,7 @@ sudo /usr/sbin/chown root:wheel /private/var/tmp/source-control-cli-upgrade/stat
 sudo /bin/chmod 0600 /private/var/tmp/source-control-cli-upgrade/state
 
 # Install an older package, verify it, then upgrade to the requested package.
-sudo -n /usr/sbin/installer -pkg "$previous" -target /
+sudo -n /usr/sbin/installer -dumplog -pkg "$previous" -target /
 [[ ! -e /private/var/tmp/source-control-cli-upgrade ]] || { echo "retry left the recovery backup behind" >&2; exit 1; }
 [[ -x "$binary" && -x "$uninstaller" && -f "$manifest" ]] || { echo "clean install omitted managed files" >&2; exit 1; }
 assert_ownership() {
@@ -123,7 +123,7 @@ old_cli_version=$(/usr/bin/env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bi
 [[ "$old_cli_version" == 'sc version v0.0.0-rc.1' ]] || { echo "previous package reported '$old_cli_version'" >&2; exit 1; }
 /usr/bin/env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" sc --help >/dev/null
 
-sudo -n /usr/sbin/installer -pkg "$current" -target /
+sudo -n /usr/sbin/installer -dumplog -pkg "$current" -target /
 [[ -x "$binary" && -x "$uninstaller" && -f "$manifest" ]] || { echo "upgrade omitted managed files" >&2; exit 1; }
 [[ $(/usr/bin/awk -F= '$1=="version" {print $2}' "$manifest") == "$tag" ]] || { echo "upgrade recorded the wrong version" >&2; exit 1; }
 [[ $(/usr/bin/awk -F= '$1=="arch" {print $2}' "$manifest") == "$arch" ]] || { echo "upgrade recorded the wrong architecture" >&2; exit 1; }
@@ -156,7 +156,7 @@ assert_ownership "$manifest" 0:0:600
 
 # A modified owned file must block replacement and removal without deletion.
 printf '\nmodified\n' | sudo tee -a "$binary" >/dev/null
-if sudo -n /usr/sbin/installer -pkg "$current" -target /; then
+if sudo -n /usr/sbin/installer -dumplog -pkg "$current" -target /; then
   echo "upgrade unexpectedly replaced a modified managed executable" >&2
   exit 1
 fi
