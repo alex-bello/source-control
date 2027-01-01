@@ -10,7 +10,6 @@ import (
 )
 
 type Versions struct {
-	MSI        string `json:"msi"`
 	PKG        string `json:"pkg"`
 	DEB        string `json:"deb"`
 	RPM        string `json:"rpm"`
@@ -45,13 +44,12 @@ func versions(tag string) (Versions, error) {
 		}
 		value, err := strconv.Atoi(parts[i+1])
 		if err != nil || value > limit {
-			return Versions{}, fmt.Errorf("%s exceeds MSI limit %d in %q", []string{"major", "minor", "patch", "rc"}[i], limit, tag)
+			return Versions{}, fmt.Errorf("%s exceeds release version limit %d in %q", []string{"major", "minor", "patch", "rc"}[i], limit, tag)
 		}
 	}
 
 	base := parts[1] + "." + parts[2] + "." + parts[3]
-	patch, _ := strconv.Atoi(parts[3])
-	// Reserve 99 for the stable build in each hundred-value MSI block.
+	// Reserve 99 for the stable build in each hundred-value package block.
 	rank := 99
 	v := Versions{RPM: base, RPMRelease: "1", DEB: base + "-1"}
 	if parts[4] != "" {
@@ -59,7 +57,6 @@ func versions(tag string) (Versions, error) {
 		v.DEB = base + "~rc." + parts[4] + "-1"
 		v.RPMRelease = "0.rc." + parts[4]
 	}
-	v.MSI = fmt.Sprintf("%s.%s.%d", parts[1], parts[2], 100*patch+rank)
 	v.PKG = fmt.Sprintf("%s.%d", base, rank)
 	return v, nil
 }
@@ -81,8 +78,12 @@ func NewPlan(tag, commit string) (Plan, error) {
 			name += ".exe"
 		}
 		p.Binaries = append(p.Binaries, Asset{name, system, arch})
-		for _, ext := range map[string][]string{"darwin": {"pkg"}, "linux": {"deb", "rpm"}, "windows": {"msi"}}[system] {
-			p.Packages = append(p.Packages, Asset{"sc-" + tag + "-" + suffix + "." + ext, system, arch})
+		for _, ext := range map[string][]string{"darwin": {"pkg"}, "linux": {"deb", "rpm"}, "windows": {"setup"}}[system] {
+			name := "sc-" + tag + "-" + suffix + "." + ext
+			if system == "windows" {
+				name = "sc-" + tag + "-" + suffix + "-setup.exe"
+			}
+			p.Packages = append(p.Packages, Asset{name, system, arch})
 		}
 	}
 	return p, nil

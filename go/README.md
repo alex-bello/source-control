@@ -38,6 +38,37 @@ Open a new PowerShell or Command Prompt window and run `sc.exe --help` and
 Windows Settings → System → About → Advanced system settings → Environment
 Variables → User variables → Path.
 
+### Windows setup EXE
+
+On a Windows x64 machine, download the `sc-<tag>-windows-amd64-setup.exe`
+asset and adjacent `.sha256` file from a trusted GitHub Release. Check the
+release run and commit, then verify the installer hash before opening it.
+The initial setup EXE is unsigned, so Windows may warn that its publisher is
+unknown.
+
+The installer is per-user and does not request administrator access. It
+installs `sc.exe` under `%LOCALAPPDATA%\Programs\sc` and adds that directory
+to the current user's PATH if it is not already present. Installing a newer
+setup EXE for the same user updates the existing installation. Uninstall it
+from **Settings → Apps → Installed apps**; the installer removes only its own
+PATH entry and keeps other PATH entries and saved credentials.
+
+Open a fresh terminal after install. In PowerShell use
+`Get-Command sc.exe -All`; Windows PowerShell may alias `sc` to `Set-Content`,
+and the Windows service controller `sc.exe` can precede the user PATH. For an
+unambiguous check, run:
+
+```powershell
+$cli = "$env:LOCALAPPDATA\Programs\sc\sc.exe"
+& $cli --help
+& $cli --version
+```
+
+For optional credential cleanup before uninstalling, run `& $cli auth logout
+--provider github` as the owning user. For another host, include its login URL,
+for example `& $cli auth logout --provider forgejo --host
+https://git.example.org`.
+
 ### PowerShell completion
 
 The Cobra command supports PowerShell completion. Register it for `sc.exe`

@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "go/**"
+      - "packaging/windows/**"
 
 permissions:
   contents: read
@@ -19,6 +20,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
+      setup_name: ${{ steps.plan.outputs.setup_name }}
       targets: ${{ steps.plan.outputs.targets }}
       digest: ${{ steps.plan.outputs.digest }}
     steps:
@@ -35,6 +37,7 @@ jobs:
           go run ./cmd/release plan > "$RUNNER_TEMP/plan.json"
           digest=$(sha256sum "$RUNNER_TEMP/plan.json")
           echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+          jq -er '"setup_name=" + (.packages[] | select(.goos == "windows") | .name)' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
           jq -e '.packages | length == 7' "$RUNNER_TEMP/plan.json"
           jq -r '.packages[].name' "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
           jq -cr '"targets=" + (.binaries | tojson)' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
@@ -134,10 +137,11 @@ jobs:
           retention-days: 7
 
   validate:
-    needs: [plan, windows-smoke, macos-ordering, build]
+    needs: [plan, windows-smoke, build]
     runs-on: ubuntu-latest
     outputs:
       artifact: ${{ steps.stage.outputs.artifact-id }}
+      windows_sha: ${{ steps.verify.outputs.windows_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -150,6 +154,7 @@ jobs:
           pattern: release-*
           path: release-assets
       - name: Verify standalone inputs before staging
+        id: verify
         working-directory: go
         env:
           PLAN_DIGEST: ${{ needs.plan.outputs.digest }}
@@ -161,6 +166,7 @@ jobs:
             exit 1
           fi
           go run ./cmd/release validate "$RUNNER_TEMP/plan.json" ../release-assets ../validated
+          echo "windows_sha=$(cut -d' ' -f1 ../validated/sc-windows-amd64.exe.sha256)" >> "$GITHUB_OUTPUT"
           (cd ../validated && sha256sum -c ./*.sha256) >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         id: stage
@@ -170,9 +176,68 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  windows-installer:
+    needs: [plan, validate]
+    runs-on: windows-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact }}
+          merge-multiple: true
+          path: standalone
+      - name: Build the per-user setup EXE and upgrade fixture
+        shell: pwsh
+        env:
+          WINDOWS_SHA: ${{ needs.validate.outputs.windows_sha }}
+          SETUP_NAME: ${{ needs.plan.outputs.setup_name }}
+        run: |
+          choco install innosetup --yes --no-progress --limit-output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./packaging/windows/Rehearse.ps1 -Standalone "$PWD/standalone" -Destination "$PWD/setup" -Tag $env:VERSION -Name $env:SETUP_NAME -Build
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: rehearsal-windows-setup
+          path: setup/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-lifecycle:
+    needs: [plan, validate, windows-installer]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact }}
+          merge-multiple: true
+          path: standalone
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows-installer.outputs.artifact }}
+          merge-multiple: true
+          path: setup
+      - name: Test per-user installation and recovery on a clean runner
+        shell: pwsh
+        env:
+          WINDOWS_SHA: ${{ needs.validate.outputs.windows_sha }}
+          SETUP_NAME: ${{ needs.plan.outputs.setup_name }}
+        run: |
+          ./packaging/windows/Rehearse.ps1 -Standalone "$PWD/standalone" -Destination "$PWD/setup" -Tag $env:VERSION -Name $env:SETUP_NAME -Test
+
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: validate
+    needs: [plan, validate, macos-ordering, windows-lifecycle, windows-installer]
     runs-on: ubuntu-latest
     concurrency: release-${{ github.ref }}
     env:
@@ -185,12 +250,24 @@ jobs:
           artifact-ids: ${{ needs.validate.outputs.artifact }}
           merge-multiple: true
           path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows-installer.outputs.artifact }}
+          merge-multiple: true
+          path: release-assets
+      - name: Add checksum for Windows setup EXE
+        env:
+          SETUP_NAME: ${{ needs.plan.outputs.setup_name }}
+        run: |
+          cd release-assets
+          sha256sum -- "$SETUP_NAME" | cmp - "$SETUP_NAME.sha256"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          SETUP_NAME: ${{ needs.plan.outputs.setup_name }}
         run: |
           cd release-assets || exit 1
-          files=(sc-{darwin,linux}-{amd64,arm64} sc-windows-amd64.exe)
+          files=(sc-{darwin,linux}-{amd64,arm64} sc-windows-amd64.exe "$SETUP_NAME")
           set -eo pipefail
           for file in "${files[@]}"; do
             sha256sum -- "$file" | cmp - "$file.sha256"
