@@ -55,6 +55,8 @@ if [[ -e "$work/fixtures" || -L "$work/fixtures" ]]; then
   exit 1
 fi
 mkdir -p "$work/fixtures"
+work_dir=$(cd "$work" && pwd)
+current_dir=$(cd "$(dirname "$current")" && pwd)
 fixture="$work/fixtures/sc-linux-$arch"
 (
   cd "$repo/go"
@@ -75,7 +77,7 @@ if [[ "$arch" == arm64 ]]; then platform=linux/arm64; fi
 if [[ "$format" == rpm ]]; then image=rockylinux:9; fi
 
 docker run --rm --platform "$platform" \
-  -v "$repo:/source:ro" -v "$work/fixtures:/fixtures:ro" -v "$(dirname "$current"):/current:ro" \
+  -v "$repo:/source:ro" -v "$work_dir/fixtures:/fixtures:ro" -v "$current_dir:/current:ro" \
   "$image" /bin/sh /source/packaging/linux/Test-In-Container.sh \
     "$format" "/fixtures/$(basename "$previous")" "/current/$(basename "$current")" \
     "/fixtures/$(basename "$failing")" "$tag" "$arch"
