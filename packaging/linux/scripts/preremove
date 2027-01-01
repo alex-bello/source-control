@@ -1,38 +1,50 @@
 #!/bin/sh
-# Leave modified or foreign files in place and refuse a destructive removal.
+# Leave modified or foreign package destinations in place on removal.
 set -eu
 binary=/usr/bin/sc
 manifest=/usr/share/source-control-cli/manifest
-if [ ! -e "$binary" ] && [ ! -L "$binary" ]; then
+
+package_owner() {
+  path=$1
+  if command -v dpkg-query >/dev/null 2>&1; then
+    dpkg-query -S "$path" 2>/dev/null | sed -n '1s/: .*//p' || true
+  elif command -v rpm >/dev/null 2>&1; then
+    rpm -qf --qf '%{NAME}' "$path" 2>/dev/null || true
+  else
+    echo "cannot verify package ownership for $path" >&2
+    return 1
+  fi
+}
+
+if [ ! -e "$binary" ] && [ ! -L "$binary" ] && [ ! -e "$manifest" ] && [ ! -L "$manifest" ]; then
   exit 0
 fi
-if [ -L "$binary" ] || [ ! -f "$binary" ]; then
-  echo "refusing to remove non-regular $binary" >&2
+if [ -L "$manifest" ] || [ ! -f "$manifest" ] || [ "$(package_owner "$manifest")" != source-control-cli ]; then
+  echo "refusing to remove package with a foreign, missing, or non-regular ownership manifest" >&2
   exit 1
 fi
 if command -v dpkg-query >/dev/null 2>&1; then
-  owner=$(dpkg-query -S "$binary" 2>/dev/null | sed -n '1s/: \/usr\/bin\/sc$//p' || true)
-elif command -v rpm >/dev/null 2>&1; then
-  owner=$(rpm -qf --qf '%{NAME}' "$binary" 2>/dev/null || true)
+  verify=$(dpkg --verify source-control-cli 2>/dev/null || true)
+  if printf '%s\n' "$verify" | grep -Fq "$manifest"; then
+    echo "refusing to remove modified ownership manifest $manifest" >&2
+    exit 1
+  fi
 else
-  echo "cannot verify package ownership for $binary" >&2
-  exit 1
+  verify=$(rpm -Vf "$manifest" 2>/dev/null || true)
+  if [ -n "$verify" ]; then
+    echo "refusing to remove modified ownership manifest $manifest" >&2
+    exit 1
+  fi
 fi
-if [ "$owner" != source-control-cli ] || [ ! -f "$manifest" ] || [ -L "$manifest" ]; then
-  echo "refusing to remove $binary without matching source-control-cli ownership" >&2
-  exit 1
-fi
-if command -v dpkg-query >/dev/null 2>&1; then
-  manifest_owner=$(dpkg-query -S "$manifest" 2>/dev/null | sed -n '1s/: \/usr\/share\/source-control-cli\/manifest$//p' || true)
-else
-  manifest_owner=$(rpm -qf --qf '%{NAME}' "$manifest" 2>/dev/null || true)
-fi
-if [ "$manifest_owner" != source-control-cli ]; then
-  echo "refusing to remove $binary without a package-owned ownership manifest" >&2
-  exit 1
-fi
-expected=$(sed -n 's/^sha256=\([0-9a-f]\{64\}\)$/\1/p' "$manifest")
-if [ -z "$expected" ] || [ "$(sha256sum -- "$binary" | cut -d' ' -f1)" != "$expected" ]; then
-  echo "refusing to remove modified managed file $binary; restore the verified package first" >&2
-  exit 1
+
+if [ -e "$binary" ] || [ -L "$binary" ]; then
+  if [ -L "$binary" ] || [ ! -f "$binary" ] || [ "$(package_owner "$binary")" != source-control-cli ]; then
+    echo "refusing to remove a foreign or non-regular $binary" >&2
+    exit 1
+  fi
+  expected=$(sed -n 's/^sha256=\([0-9a-f]\{64\}\)$/\1/p' "$manifest")
+  if [ -z "$expected" ] || [ "$(sha256sum -- "$binary" | cut -d' ' -f1)" != "$expected" ]; then
+    echo "refusing to remove modified managed file $binary; restore the verified package first" >&2
+    exit 1
+  fi
 fi

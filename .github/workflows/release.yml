@@ -286,6 +286,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           PACKAGER: ${{ matrix.packager }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           expected=x86_64
           if [[ "$ARCH" == arm64 ]]; then expected=aarch64; fi
