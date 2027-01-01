@@ -51,9 +51,24 @@ fi
 sentinel=/usr/local/bin/sc-unrelated-sentinel
 user_sentinel="$RUNNER_TEMP/sc-user-data-sentinel"
 [[ ! -e "$sentinel" && ! -L "$sentinel" ]] || { echo "sentinel path is occupied" >&2; exit 1; }
+[[ ! -e /private/var/tmp/source-control-cli-upgrade && ! -L /private/var/tmp/source-control-cli-upgrade ]] || { echo "upgrade recovery path is already occupied" >&2; exit 1; }
 printf 'unrelated system file\n' | sudo tee "$sentinel" >/dev/null
 printf 'retain this data\n' > "$user_sentinel"
 trap 'sudo /bin/rm -f "$sentinel"; /bin/rm -f "$user_sentinel"' EXIT
+
+run_injected_failure() {
+  local label=$1 installer_output
+  if installer_output=$(sudo -n /usr/sbin/installer -pkg "$failing" -target / 2>&1); then
+    echo "fault-injected $label unexpectedly succeeded" >&2
+    exit 1
+  fi
+  printf '%s\n' "$installer_output" > "$RUNNER_TEMP/failing-$label.log"
+  if ! /usr/bin/grep -Fq 'injected lifecycle failure after executable replacement' "$RUNNER_TEMP/failing-$label.log"; then
+    echo "failure package did not reach its injected postinstall failure ($label)" >&2
+    /bin/cat "$RUNNER_TEMP/failing-$label.log" >&2
+    exit 1
+  fi
+}
 
 # A foreign destination must block installation without changing it.
 printf 'unmanaged sc\n' | sudo tee "$binary" >/dev/null
@@ -64,8 +79,32 @@ fi
 [[ $(sudo /bin/cat "$binary") == 'unmanaged sc' ]] || { echo "conflict changed the unmanaged file" >&2; exit 1; }
 sudo /bin/rm -f "$binary"
 
+# A failed first install must roll back and leave the same package retryable.
+run_injected_failure fresh-install
+for path in "$binary" "$uninstaller" "$manifest" /usr/local/libexec/sc-package-payload/sc /usr/local/libexec/sc-package-payload/uninstall; do
+  [[ ! -e "$path" && ! -L "$path" ]] || { echo "failed first install left $path" >&2; exit 1; }
+done
+if sudo /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null 2>&1; then
+  echo "failed first install left a package receipt" >&2
+  exit 1
+fi
+
+# Recreate the state of an install interrupted after preinstall: an untouched
+# active installation, staged payload and a clean transaction marker. The next
+# install must discard only that owned state and continue successfully.
+expanded_previous="$RUNNER_TEMP/previous-expanded"
+/usr/sbin/pkgutil --expand-full "$previous" "$expanded_previous"
+sudo /bin/mkdir -p /usr/local/libexec/sc-package-payload
+sudo /usr/bin/install -m 0755 "$expanded_previous/Payload/usr/local/libexec/sc-package-payload/sc" /usr/local/libexec/sc-package-payload/sc
+sudo /usr/bin/install -m 0755 "$expanded_previous/Payload/usr/local/libexec/sc-package-payload/uninstall" /usr/local/libexec/sc-package-payload/uninstall
+sudo /bin/mkdir -m 0700 /private/var/tmp/source-control-cli-upgrade
+printf 'clean\n' | sudo tee /private/var/tmp/source-control-cli-upgrade/state >/dev/null
+sudo /usr/sbin/chown root:wheel /private/var/tmp/source-control-cli-upgrade/state
+sudo /bin/chmod 0600 /private/var/tmp/source-control-cli-upgrade/state
+
 # Install an older package, verify it, then upgrade to the requested package.
 sudo -n /usr/sbin/installer -pkg "$previous" -target /
+[[ ! -e /private/var/tmp/source-control-cli-upgrade ]] || { echo "retry left the recovery backup behind" >&2; exit 1; }
 [[ -x "$binary" && -x "$uninstaller" && -f "$manifest" ]] || { echo "clean install omitted managed files" >&2; exit 1; }
 assert_ownership() {
   local path=$1 owner_mode=$2
@@ -100,16 +139,7 @@ version=$(/usr/bin/env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin:/usr/s
 sudo /usr/bin/ditto "$binary" "$RUNNER_TEMP/previous-sc"
 sudo /usr/bin/ditto "$uninstaller" "$RUNNER_TEMP/previous-uninstall"
 sudo /usr/bin/ditto "$manifest" "$RUNNER_TEMP/previous-manifest"
-if installer_output=$(sudo -n /usr/sbin/installer -pkg "$failing" -target / 2>&1); then
-  echo "fault-injected upgrade unexpectedly succeeded" >&2
-  exit 1
-fi
-printf '%s\n' "$installer_output" > "$RUNNER_TEMP/failing-upgrade.log"
-if ! /usr/bin/grep -Fq 'injected lifecycle failure after executable replacement' "$RUNNER_TEMP/failing-upgrade.log"; then
-  echo "failure package did not reach its injected postinstall failure" >&2
-  /bin/cat "$RUNNER_TEMP/failing-upgrade.log" >&2
-  exit 1
-fi
+run_injected_failure managed-upgrade
 cmp -s "$binary" "$RUNNER_TEMP/previous-sc" || { echo "failed upgrade did not restore the executable" >&2; exit 1; }
 cmp -s "$uninstaller" "$RUNNER_TEMP/previous-uninstall" || { echo "failed upgrade did not restore the uninstall command" >&2; exit 1; }
 cmp -s "$manifest" "$RUNNER_TEMP/previous-manifest" || { echo "failed upgrade did not restore the manifest" >&2; exit 1; }

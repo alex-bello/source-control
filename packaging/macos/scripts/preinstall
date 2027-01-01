@@ -7,6 +7,7 @@ uninstaller=/usr/local/libexec/sc/uninstall
 manifest=/var/db/source-control-cli/manifest
 backup=/private/var/tmp/source-control-cli-upgrade
 payload=/usr/local/libexec/sc-package-payload
+expected_tag=@SC_PACKAGE_TAG@
 expected_arch=@SC_PACKAGE_ARCH@
 
 exists() { [[ -e "$1" || -L "$1" ]]; }
@@ -19,6 +20,28 @@ recover_managed_backup() {
   [[ -f "$backup/state" && ! -L "$backup/state" ]] || fail "upgrade recovery backup is incomplete"
   backup_state=$(/bin/cat "$backup/state")
   if [[ "$backup_state" == preparing ]]; then
+    /bin/rm -rf "$backup"
+    return 0
+  fi
+  if [[ "$backup_state" == clean ]]; then
+    /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null 2>&1 && fail "unfinished first-install transaction has a registered receipt"
+    for path in "$payload/sc" "$payload/uninstall"; do
+      [[ -f "$path" && ! -L "$path" && $(/usr/bin/stat -f %u "$path") == 0 ]] || fail "first-install recovery payload is missing or unsafe"
+    done
+    staged_binary_hash=$(hash_file "$payload/sc")
+    staged_uninstaller_hash=$(hash_file "$payload/uninstall")
+    for pair in "$binary:$staged_binary_hash" "$uninstaller:$staged_uninstaller_hash"; do
+      path=${pair%%:*}
+      digest=${pair#*:}
+      if exists "$path"; then
+        [[ -f "$path" && ! -L "$path" && $(/usr/bin/stat -f %u "$path") == 0 && $(/usr/bin/stat -f %Lp "$path") == 755 && $(hash_file "$path") == "$digest" ]] || fail "first-install recovery found an unexpected active file at $path"
+      fi
+    done
+    if exists "$manifest"; then
+      [[ -f "$manifest" && ! -L "$manifest" && $(/usr/bin/stat -f %u "$manifest") == 0 && $(/usr/bin/stat -f %Lp "$manifest") == 600 ]] || fail "first-install recovery found an unsafe ownership manifest"
+      [[ $(/usr/bin/awk -F= '$1=="version" {print $2}' "$manifest") == "$expected_tag" && $(/usr/bin/awk -F= '$1=="arch" {print $2}' "$manifest") == "$expected_arch" && $(/usr/bin/awk -F= '$1=="binary_sha256" {print $2}' "$manifest") == "$staged_binary_hash" && $(/usr/bin/awk -F= '$1=="uninstaller_sha256" {print $2}' "$manifest") == "$staged_uninstaller_hash" ]] || fail "first-install recovery manifest does not match the staged package"
+    fi
+    /bin/rm -f "$binary" "$uninstaller" "$manifest" "$payload/sc" "$payload/uninstall"
     /bin/rm -rf "$backup"
     return 0
   fi
