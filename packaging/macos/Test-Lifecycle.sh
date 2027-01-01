@@ -126,7 +126,7 @@ assert_ownership "$binary" 0:0:755
 assert_ownership "$uninstaller" 0:0:755
 assert_ownership "$manifest" 0:0:600
 sudo /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null
-old_version=$(/usr/bin/awk -F= '$1=="version" {print $2}' "$manifest")
+old_version=$(sudo /usr/bin/awk -F= '$1=="version" {print $2}' "$manifest")
 [[ "$old_version" == v0.0.0-rc.1 ]] || { echo "unexpected previous fixture version" >&2; exit 1; }
 old_cli_version=$(/usr/bin/env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" sc --version)
 [[ "$old_cli_version" == 'sc version v0.0.0-rc.1' ]] || { echo "previous package reported '$old_cli_version'" >&2; exit 1; }
@@ -134,8 +134,8 @@ old_cli_version=$(/usr/bin/env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bi
 
 sudo -n /usr/sbin/installer -dumplog -pkg "$current" -target /
 [[ -x "$binary" && -x "$uninstaller" && -f "$manifest" ]] || { echo "upgrade omitted managed files" >&2; exit 1; }
-[[ $(/usr/bin/awk -F= '$1=="version" {print $2}' "$manifest") == "$tag" ]] || { echo "upgrade recorded the wrong version" >&2; exit 1; }
-[[ $(/usr/bin/awk -F= '$1=="arch" {print $2}' "$manifest") == "$arch" ]] || { echo "upgrade recorded the wrong architecture" >&2; exit 1; }
+[[ $(sudo /usr/bin/awk -F= '$1=="version" {print $2}' "$manifest") == "$tag" ]] || { echo "upgrade recorded the wrong version" >&2; exit 1; }
+[[ $(sudo /usr/bin/awk -F= '$1=="arch" {print $2}' "$manifest") == "$arch" ]] || { echo "upgrade recorded the wrong architecture" >&2; exit 1; }
 assert_ownership "$binary" 0:0:755
 assert_ownership "$uninstaller" 0:0:755
 assert_ownership "$manifest" 0:0:600
