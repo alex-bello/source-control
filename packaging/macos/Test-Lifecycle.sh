@@ -51,6 +51,8 @@ fi
 sentinel=/usr/local/bin/sc-unrelated-sentinel
 user_sentinel="$RUNNER_TEMP/sc-user-data-sentinel"
 hook_debug_log="$RUNNER_TEMP/sc-package-hook-debug.log"
+: > "$hook_debug_log"
+/bin/chmod 0644 "$hook_debug_log"
 [[ ! -e "$sentinel" && ! -L "$sentinel" ]] || { echo "sentinel path is occupied" >&2; exit 1; }
 [[ ! -e /private/var/tmp/source-control-cli-upgrade && ! -L /private/var/tmp/source-control-cli-upgrade ]] || { echo "upgrade recovery path is already occupied" >&2; exit 1; }
 printf 'unrelated system file\n' | sudo tee "$sentinel" >/dev/null
