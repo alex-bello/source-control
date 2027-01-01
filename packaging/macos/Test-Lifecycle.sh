@@ -50,6 +50,7 @@ fi
 
 sentinel=/usr/local/bin/sc-unrelated-sentinel
 user_sentinel="$RUNNER_TEMP/sc-user-data-sentinel"
+hook_debug_log="$RUNNER_TEMP/sc-package-hook-debug.log"
 [[ ! -e "$sentinel" && ! -L "$sentinel" ]] || { echo "sentinel path is occupied" >&2; exit 1; }
 [[ ! -e /private/var/tmp/source-control-cli-upgrade && ! -L /private/var/tmp/source-control-cli-upgrade ]] || { echo "upgrade recovery path is already occupied" >&2; exit 1; }
 printf 'unrelated system file\n' | sudo tee "$sentinel" >/dev/null
@@ -58,6 +59,7 @@ trap 'sudo /bin/rm -f "$sentinel"; /bin/rm -f "$user_sentinel"' EXIT
 
 run_injected_failure() {
   local label=$1 installer_output
+  : > "$hook_debug_log"
   if installer_output=$(sudo -n /usr/sbin/installer -dumplog -pkg "$failing" -target / 2>&1); then
     echo "fault-injected $label unexpectedly succeeded" >&2
     exit 1
@@ -66,6 +68,10 @@ run_injected_failure() {
   if ! /usr/bin/grep -Fq 'injected lifecycle failure after executable replacement' "$RUNNER_TEMP/failing-$label.log"; then
     echo "failure package did not report its injected postinstall failure ($label); installer log follows:" >&2
     /bin/cat "$RUNNER_TEMP/failing-$label.log" >&2
+    if [[ -s "$hook_debug_log" ]]; then
+      echo "package hook diagnostics:" >&2
+      /bin/cat "$hook_debug_log" >&2
+    fi
     exit 1
   fi
 }

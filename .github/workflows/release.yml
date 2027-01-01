@@ -180,8 +180,8 @@ jobs:
           fi
           mkdir -p fixture
           (cd go && GOOS=darwin GOARCH="$ARCH" CGO_ENABLED=0 go build -buildvcs=true -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=v0.0.0-rc.1" -o "../fixture/sc-darwin-$ARCH" ./cmd/sc)
-          ./packaging/macos/Build.sh "fixture/sc-darwin-$ARCH" v0.0.0-rc.1 "$ARCH" "fixture/sc-v0.0.0-rc.1-darwin-$ARCH.pkg"
-          SC_PACKAGE_TEST_FAIL_AFTER_BINARY=1 ./packaging/macos/Build.sh "standalone/sc-darwin-$ARCH" v255.255.654 "$ARCH" "fixture/sc-v255.255.654-failing-darwin-$ARCH.pkg"
+          SC_PACKAGE_DEBUG_LOG="$RUNNER_TEMP/sc-package-hook-debug.log" ./packaging/macos/Build.sh "fixture/sc-darwin-$ARCH" v0.0.0-rc.1 "$ARCH" "fixture/sc-v0.0.0-rc.1-darwin-$ARCH.pkg"
+          SC_PACKAGE_TEST_FAIL_AFTER_BINARY=1 SC_PACKAGE_DEBUG_LOG="$RUNNER_TEMP/sc-package-hook-debug.log" ./packaging/macos/Build.sh "standalone/sc-darwin-$ARCH" v255.255.654 "$ARCH" "fixture/sc-v255.255.654-failing-darwin-$ARCH.pkg"
           ./packaging/macos/Test-Lifecycle.sh "packages/sc-$VERSION-darwin-$ARCH.pkg" "fixture/sc-v0.0.0-rc.1-darwin-$ARCH.pkg" "fixture/sc-v255.255.654-failing-darwin-$ARCH.pkg" "standalone/sc-darwin-$ARCH" "$VERSION"
 
   build:

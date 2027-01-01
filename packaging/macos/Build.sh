@@ -54,6 +54,7 @@ fi
 
 root=$(cd "$(dirname "$0")" && pwd)
 test_fail_after_binary=${SC_PACKAGE_TEST_FAIL_AFTER_BINARY:-0}
+debug_log=${SC_PACKAGE_DEBUG_LOG:-}
 if [[ "$test_fail_after_binary" != 0 && "$test_fail_after_binary" != 1 ]]; then
   echo "SC_PACKAGE_TEST_FAIL_AFTER_BINARY must be 0 or 1" >&2
   exit 1
@@ -68,8 +69,8 @@ mkdir -p "$stage/root/usr/local/libexec/sc-package-payload"
 mkdir -p "$stage/scripts"
 install -m 0755 "$binary" "$stage/root/usr/local/libexec/sc-package-payload/sc"
 install -m 0755 "$root/uninstall" "$stage/root/usr/local/libexec/sc-package-payload/uninstall"
-sed -e "s|@SC_PACKAGE_TAG@|$tag|g" -e "s|@SC_PACKAGE_ARCH@|$arch|g" -e "s|@SC_PACKAGE_TEST_FAIL_AFTER_BINARY@|$test_fail_after_binary|g" "$root/scripts/postinstall" > "$stage/scripts/postinstall"
-sed -e "s|@SC_PACKAGE_TAG@|$tag|g" -e "s|@SC_PACKAGE_ARCH@|$arch|g" "$root/scripts/preinstall" > "$stage/scripts/preinstall"
+sed -e "s|@SC_PACKAGE_TAG@|$tag|g" -e "s|@SC_PACKAGE_ARCH@|$arch|g" -e "s|@SC_PACKAGE_TEST_FAIL_AFTER_BINARY@|$test_fail_after_binary|g" -e "s|@SC_PACKAGE_DEBUG_LOG@|$debug_log|g" "$root/scripts/postinstall" > "$stage/scripts/postinstall"
+sed -e "s|@SC_PACKAGE_TAG@|$tag|g" -e "s|@SC_PACKAGE_ARCH@|$arch|g" -e "s|@SC_PACKAGE_DEBUG_LOG@|$debug_log|g" "$root/scripts/preinstall" > "$stage/scripts/preinstall"
 chmod 0755 "$stage/scripts/preinstall"
 chmod 0755 "$stage/scripts/postinstall"
 mkdir -p "$(dirname "$output")"

@@ -9,10 +9,14 @@ backup=/private/var/tmp/source-control-cli-upgrade
 payload=/usr/local/libexec/sc-package-payload
 expected_tag=@SC_PACKAGE_TAG@
 expected_arch=@SC_PACKAGE_ARCH@
+debug_log=@SC_PACKAGE_DEBUG_LOG@
 
 exists() { [[ -e "$1" || -L "$1" ]]; }
 hash_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
-log_error() { /usr/bin/logger -p install.err -t source-control-cli-preinstall "$*" || true; }
+log_error() {
+  /usr/bin/logger -p install.err -t source-control-cli-preinstall "$*" || true
+  if [[ -n "$debug_log" ]]; then /usr/bin/printf 'preinstall: %s\n' "$*" >> "$debug_log" || true; fi
+}
 fail() {
   log_error "$*"
   echo "source-control-cli preinstall: $*" >&2

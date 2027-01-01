@@ -12,10 +12,15 @@ staged_uninstaller=$payload/uninstall
 tag=@SC_PACKAGE_TAG@
 arch=@SC_PACKAGE_ARCH@
 test_fail_after_binary=@SC_PACKAGE_TEST_FAIL_AFTER_BINARY@
+debug_log=@SC_PACKAGE_DEBUG_LOG@
 identifier=top.dagenius.source-control.sc
 
-fail() {
+log_error() {
   /usr/bin/logger -p install.err -t source-control-cli-postinstall "$*" || true
+  if [[ -n "$debug_log" ]]; then /usr/bin/printf 'postinstall: %s\n' "$*" >> "$debug_log" || true; fi
+}
+fail() {
+  log_error "$*"
   echo "source-control-cli package: $*" >&2
   if ! restore; then
     echo "source-control-cli package: recovery backup retained at $backup" >&2
@@ -62,7 +67,7 @@ restore() {
   set -e
   return "$result"
 }
-trap 'status=$?; detail="command failed at line ${LINENO}: ${BASH_COMMAND} (status ${status})"; /usr/bin/logger -p install.err -t source-control-cli-postinstall "$detail" || true; echo "source-control-cli postinstall: $detail" >&2; restore || echo "source-control-cli package: recovery backup retained at $backup" >&2; exit "$status"' ERR
+trap 'status=$?; detail="command failed at line ${LINENO}: ${BASH_COMMAND} (status ${status})"; log_error "$detail"; echo "source-control-cli postinstall: $detail" >&2; restore || echo "source-control-cli package: recovery backup retained at $backup" >&2; exit "$status"' ERR
 
 [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]?)?$ ]] || fail "release tag is missing or invalid"
 [[ "$arch" == amd64 || "$arch" == arm64 ]] || fail "package architecture is missing or invalid"
