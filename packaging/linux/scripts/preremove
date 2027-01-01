@@ -4,6 +4,15 @@ set -eu
 binary=/usr/bin/sc
 manifest=/usr/share/source-control-cli/manifest
 
+# RPM passes the number of installed package versions that will remain after
+# the transaction: upgrades pass a positive value, final removal passes zero.
+# The new package's preinstall already checked the old payload before RPM
+# replaced it, so the old package's upgrade-time %preun must not inspect the
+# new files against the old manifest.
+if ! command -v dpkg-query >/dev/null 2>&1 && [ "${1:-0}" -gt 0 ]; then
+  exit 0
+fi
+
 package_owner() {
   path=$1
   if command -v dpkg-query >/dev/null 2>&1; then
