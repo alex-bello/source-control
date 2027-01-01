@@ -11,6 +11,12 @@ expected_tag=@SC_PACKAGE_TAG@
 expected_arch=@SC_PACKAGE_ARCH@
 debug_log=@SC_PACKAGE_DEBUG_LOG@
 
+if [[ -n "$debug_log" ]]; then
+  exec 2>>"$debug_log"
+  PS4='+ preinstall line ${LINENO}: '
+  set -x
+fi
+
 exists() { [[ -e "$1" || -L "$1" ]]; }
 hash_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
 log_error() {

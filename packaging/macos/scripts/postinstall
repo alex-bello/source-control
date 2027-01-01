@@ -15,6 +15,12 @@ test_fail_after_binary=@SC_PACKAGE_TEST_FAIL_AFTER_BINARY@
 debug_log=@SC_PACKAGE_DEBUG_LOG@
 identifier=top.dagenius.source-control.sc
 
+if [[ -n "$debug_log" ]]; then
+  exec 2>>"$debug_log"
+  PS4='+ postinstall line ${LINENO}: '
+  set -x
+fi
+
 log_error() {
   /usr/bin/logger -p install.err -t source-control-cli-postinstall "$*" || true
   if [[ -n "$debug_log" ]]; then /usr/bin/printf 'postinstall: %s\n' "$*" >> "$debug_log" || true; fi
