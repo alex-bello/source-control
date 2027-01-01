@@ -115,6 +115,8 @@ if /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null 2>&1; then
   [[ -f "$uninstaller" && ! -L "$uninstaller" && $(/usr/bin/stat -f %u "$uninstaller") == 0 && $(/usr/bin/stat -f %Lp "$uninstaller") == 755 && $(hash_file "$uninstaller") == "$saved_uninstaller" ]] || fail "managed uninstall command changed; leaving it untouched"
 else
   for path in "$binary" "$uninstaller" "$manifest"; do
-    exists "$path" && fail "refusing unmanaged destination $path"
+    if exists "$path"; then
+      fail "refusing unmanaged destination $path (no package receipt is registered)"
+    fi
   done
 fi
