@@ -1,0 +1,44 @@
+#!/bin/sh
+# Refuse unmanaged or modified /usr/bin/sc files, including dangling symlinks.
+set -eu
+binary=/usr/bin/sc
+manifest=/usr/share/source-control-cli/manifest
+
+if [ ! -e "$binary" ] && [ ! -L "$binary" ]; then
+  exit 0
+fi
+if [ -L "$binary" ] || [ ! -f "$binary" ]; then
+  echo "refusing to replace unmanaged or non-regular $binary; remove it after review" >&2
+  exit 1
+fi
+
+if command -v dpkg-query >/dev/null 2>&1; then
+  owner=$(dpkg-query -S "$binary" 2>/dev/null | sed -n '1s/: \/usr\/bin\/sc$//p' || true)
+elif command -v rpm >/dev/null 2>&1; then
+  owner=$(rpm -qf --qf '%{NAME}' "$binary" 2>/dev/null || true)
+else
+  echo "cannot verify package ownership for $binary" >&2
+  exit 1
+fi
+if [ "$owner" != source-control-cli ]; then
+  echo "refusing to replace unmanaged $binary; the existing file is not owned by source-control-cli" >&2
+  exit 1
+fi
+if [ ! -f "$manifest" ] || [ -L "$manifest" ]; then
+  echo "refusing to replace $binary without its regular ownership manifest" >&2
+  exit 1
+fi
+if command -v dpkg-query >/dev/null 2>&1; then
+  manifest_owner=$(dpkg-query -S "$manifest" 2>/dev/null | sed -n '1s/: \/usr\/share\/source-control-cli\/manifest$//p' || true)
+else
+  manifest_owner=$(rpm -qf --qf '%{NAME}' "$manifest" 2>/dev/null || true)
+fi
+if [ "$manifest_owner" != source-control-cli ]; then
+  echo "refusing to replace $binary without a package-owned ownership manifest" >&2
+  exit 1
+fi
+expected=$(sed -n 's/^sha256=\([0-9a-f]\{64\}\)$/\1/p' "$manifest")
+if [ -z "$expected" ] || [ "$(sha256sum -- "$binary" | cut -d' ' -f1)" != "$expected" ]; then
+  echo "refusing to replace modified managed file $binary; restore the previous verified package first" >&2
+  exit 1
+fi

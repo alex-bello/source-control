@@ -21,6 +21,13 @@ an unsigned, unnotarized PKG beside its standalone binary. See
 [go/README.md](go/README.md#macos-package) for checksum, install, upgrade and
 removal instructions. Until activation, use the standalone macOS binary.
 
+Linux DEB and RPM packages are built and lifecycle-tested in CI; they are not
+enabled for public releases yet. When enabled, Debian-family packages will
+support amd64 and arm64, as will RPM-family packages. See
+[go/README.md](go/README.md#linux-packages) for checksum, install, upgrade,
+recovery and removal instructions. Until activation, use the standalone Linux
+binary.
+
 ## Build from source
 
 ```sh

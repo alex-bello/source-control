@@ -101,6 +101,61 @@ For optional credential cleanup before uninstalling, run `& $cli auth logout
 for example `& $cli auth logout --provider forgejo --host
 https://git.example.org`.
 
+### Linux packages
+
+DEB and RPM package creation and native lifecycle checks run in CI, but package
+assets are not enabled for public releases yet. Until activation, use the
+standalone Linux binary described above. The planned package name is
+`source-control-cli`; DEB and RPM packages are built for amd64 and arm64. Each
+package will have an adjacent `.sha256` file.
+
+When packages are available, download the matching
+`sc-<tag>-linux-amd64.deb`, `sc-<tag>-linux-arm64.deb`,
+`sc-<tag>-linux-amd64.rpm`, or `sc-<tag>-linux-arm64.rpm` file and its checksum
+from a trusted GitHub Release. Verify the checksum before installation:
+
+```sh
+sha256sum -c sc-<tag>-linux-<arch>.deb.sha256
+# or
+sha256sum -c sc-<tag>-linux-<arch>.rpm.sha256
+```
+
+Install with the native package manager:
+
+```sh
+sudo dpkg -i ./sc-<tag>-linux-<arch>.deb
+# or
+sudo dnf install ./sc-<tag>-linux-<arch>.rpm
+```
+
+The package installs `/usr/bin/sc` as root with mode 0755. Open a fresh shell
+and run `sc --help` and `sc --version`. Installing a newer package of the same
+format and architecture uses the native package manager to upgrade it. Package
+hooks refuse unmanaged destinations, including dangling links, and modified
+managed files. If an upgrade is interrupted, reinstall the previous verified
+package with the native package manager; keep that package until the upgrade
+has been verified. Use an explicit downgrade option when the installed package
+is newer:
+
+```sh
+sudo dpkg --force-downgrade -i ./previous-verified.deb
+sudo rpm -Uvh --oldpackage ./previous-verified.rpm
+```
+
+Remove with the native package manager:
+
+```sh
+sudo apt remove source-control-cli
+# or
+sudo dnf remove source-control-cli
+```
+
+Removal deletes only package-owned files. It retains credentials and
+configuration. For optional credential cleanup, use the installed CLI as the
+owning user before removal, for example `sc auth logout --provider github` and
+`sc auth logout --provider forgejo --host https://git.example.org`. Environment
+tokens and shared credentials are not removed.
+
 ### PowerShell completion
 
 The Cobra command supports PowerShell completion. Register it for `sc.exe`
