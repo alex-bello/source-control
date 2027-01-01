@@ -67,8 +67,9 @@ run_injected_failure() {
     exit 1
   fi
   printf '%s\n' "$installer_output" > "$RUNNER_TEMP/failing-$label.log"
-  if ! /usr/bin/grep -Fq 'injected lifecycle failure after executable replacement' "$RUNNER_TEMP/failing-$label.log"; then
-    echo "failure package did not report its injected postinstall failure ($label); installer log follows:" >&2
+  if ! /usr/bin/grep -Fq 'injected lifecycle failure after executable replacement' "$RUNNER_TEMP/failing-$label.log" &&
+    ! /usr/bin/grep -Fq 'injected lifecycle failure after executable replacement' "$hook_debug_log"; then
+    echo "failure package did not report its injected postinstall failure ($label); installer and hook logs follow:" >&2
     /bin/cat "$RUNNER_TEMP/failing-$label.log" >&2
     if [[ -s "$hook_debug_log" ]]; then
       echo "package hook diagnostics:" >&2
