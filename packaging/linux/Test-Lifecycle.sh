@@ -58,18 +58,23 @@ mkdir -p "$work/fixtures"
 work_dir=$(cd "$work" && pwd)
 current_dir=$(cd "$(dirname "$current")" && pwd)
 fixture="$work/fixtures/sc-linux-$arch"
+failing_fixture="$work/fixtures/sc-linux-$arch-failing"
 (
   cd "$repo/go"
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -buildvcs=false \
     -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=v0.0.0-rc.1" \
     -o "$fixture" ./cmd/sc
+  GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+    -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=v255.255.654" \
+    -o "$failing_fixture" ./cmd/sc
 )
 chmod 0755 "$fixture"
+chmod 0755 "$failing_fixture"
 
 previous="$work/fixtures/sc-v0.0.0-rc.1-linux-$arch.$format"
 failing="$work/fixtures/sc-v255.255.654-linux-$arch.$format"
 "$root/Build.sh" "$fixture" v0.0.0-rc.1 "$arch" "$format" "$previous"
-SC_PACKAGE_TEST_FAIL_POSTINSTALL=1 "$root/Build.sh" "$binary" v255.255.654 "$arch" "$format" "$failing"
+SC_PACKAGE_TEST_FAIL_POSTINSTALL=1 "$root/Build.sh" "$failing_fixture" v255.255.654 "$arch" "$format" "$failing"
 
 platform=linux/amd64
 image=debian:bookworm-slim

@@ -110,10 +110,18 @@ if [ "$format" = deb ]; then
     dpkg --force-downgrade -i "$previous"
   fi
 else
-  if rpm -Uvh "$failing"; then echo "fault-injected RPM upgrade unexpectedly succeeded" >&2; exit 1; fi
-  if [ "$(sc --version 2>/dev/null || true)" != 'sc version v0.0.0-rc.1' ]; then
-    rpm -Uvh --oldpackage "$previous"
-  fi
+  if rpm_output=$(rpm -Uvh "$failing" 2>&1); then rpm_status=0; else rpm_status=$?; fi
+  printf '%s\n' "$rpm_output"
+  printf 'fault-injected RPM transaction exit status: %s\n' "$rpm_status"
+  printf '%s\n' "$rpm_output" | grep -Fq 'injected Linux package postinstall failure' || {
+    echo "RPM output did not contain the injected postinstall failure" >&2
+    exit 1
+  }
+  [ "$(sc --version 2>/dev/null || true)" = 'sc version v255.255.654' ] || {
+    echo "fault-injected RPM package was not installed after the failed postinstall" >&2
+    exit 1
+  }
+  rpm -Uvh --oldpackage "$previous"
 fi
 [ "$(sc --version)" = 'sc version v0.0.0-rc.1' ] || { echo "previous verified $format did not recover the failed upgrade" >&2; exit 1; }
 
