@@ -8,6 +8,8 @@ on:
       - ".github/workflows/release.yml"
       - "go/**"
       - "packaging/windows/**"
+      - "packaging/macos/**"
+      - "README.md"
 
 permissions:
   contents: read
@@ -85,7 +87,7 @@ jobs:
 
   macos-ordering:
     needs: plan
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,6 +98,90 @@ jobs:
       - name: Check PKG ordering
         working-directory: go
         run: REQUIRE_NATIVE=1 go test -count=1 -v ./internal/release -run TestNative
+
+  macos-package:
+    needs: [plan, validate]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact }}
+          merge-multiple: true
+          path: standalone
+      - name: Verify native runner and build macOS PKG
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          expected=x86_64
+          if [[ "$ARCH" == arm64 ]]; then expected=arm64; fi
+          actual=$(uname -m)
+          if [[ "$actual" != "$expected" ]]; then
+            echo "Expected native $expected macOS runner, got $actual" >&2
+            exit 1
+          fi
+          xcodebuild -version >> "$GITHUB_STEP_SUMMARY"
+          echo "pkgbuild: $(command -v pkgbuild)" >> "$GITHUB_STEP_SUMMARY"
+          ./packaging/macos/Build.sh "standalone/sc-darwin-$ARCH" "$VERSION" "$ARCH" "packages/sc-$VERSION-darwin-$ARCH.pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-package-${{ matrix.arch }}
+          path: packages/*.pkg
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-lifecycle:
+    needs: [plan, validate, macos-package]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact }}
+          merge-multiple: true
+          path: standalone
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-package-${{ matrix.arch }}
+          path: packages
+      - name: Build previous-version fixture and test native lifecycle
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          expected=x86_64
+          if [[ "$ARCH" == arm64 ]]; then expected=arm64; fi
+          actual=$(uname -m)
+          if [[ "$actual" != "$expected" ]]; then
+            echo "Expected native $expected macOS runner, got $actual" >&2
+            exit 1
+          fi
+          mkdir -p fixture
+          (cd go && GOOS=darwin GOARCH="$ARCH" CGO_ENABLED=0 go build -buildvcs=true -ldflags "-s -w -X git.dageniusal.top/operator/source-control/go/internal/cli.Version=v0.0.0-rc.1" -o "../fixture/sc-darwin-$ARCH" ./cmd/sc)
+          ./packaging/macos/Build.sh "fixture/sc-darwin-$ARCH" v0.0.0-rc.1 "$ARCH" "fixture/sc-v0.0.0-rc.1-darwin-$ARCH.pkg"
+          ./packaging/macos/Test-Lifecycle.sh "packages/sc-$VERSION-darwin-$ARCH.pkg" "fixture/sc-v0.0.0-rc.1-darwin-$ARCH.pkg" "standalone/sc-darwin-$ARCH" "$VERSION"
 
   build:
     needs: plan
@@ -237,7 +323,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [plan, validate, macos-ordering, windows-lifecycle, windows-installer]
+    needs: [plan, validate, macos-ordering, macos-package, macos-lifecycle, windows-lifecycle, windows-installer]
     runs-on: ubuntu-latest
     concurrency: release-${{ github.ref }}
     env:

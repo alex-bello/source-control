@@ -15,6 +15,12 @@ installation and authentication details.
 Windows x64 releases include a per-user setup EXE and the standalone binary.
 See [go/README.md](go/README.md#windows-setup-exe) for installation details.
 
+macOS PKG creation and native lifecycle tests run in CI; the package assets are
+not enabled for public releases yet. When enabled, each architecture will have
+an unsigned, unnotarized PKG beside its standalone binary. See
+[go/README.md](go/README.md#macos-package) for checksum, install, upgrade and
+removal instructions. Until activation, use the standalone macOS binary.
+
 ## Build from source
 
 ```sh

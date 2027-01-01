@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+
+binary=/usr/local/bin/sc
+uninstaller=/usr/local/libexec/sc/uninstall
+manifest_dir=/var/db/source-control-cli
+manifest=$manifest_dir/manifest
+backup=/private/var/tmp/source-control-cli-upgrade
+tag=@SC_PACKAGE_TAG@
+arch=@SC_PACKAGE_ARCH@
+
+fail() { echo "source-control-cli package: $*" >&2; restore; exit 1; }
+hash_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
+
+restore() {
+  if [[ -f "$backup/state" ]] && [[ $(/bin/cat "$backup/state") == managed ]]; then
+    /usr/bin/ditto "$backup/sc" "$binary"
+    /usr/bin/ditto "$backup/uninstall" "$uninstaller"
+    /usr/bin/ditto "$backup/manifest" "$manifest"
+  else
+    /bin/rm -f "$binary" "$uninstaller" "$manifest"
+  fi
+}
+trap 'restore; exit 1' ERR
+
+[[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]?)?$ ]] || fail "release tag is missing or invalid"
+[[ "$arch" == amd64 || "$arch" == arm64 ]] || fail "package architecture is missing or invalid"
+[[ -f "$binary" && ! -L "$binary" && -x "$binary" ]] || fail "installed executable is missing or unsafe"
+[[ -f "$uninstaller" && ! -L "$uninstaller" && -x "$uninstaller" ]] || fail "installed uninstall command is missing or unsafe"
+/usr/sbin/chown root:wheel "$binary" "$uninstaller"
+/bin/chmod 0755 "$binary" "$uninstaller"
+/bin/mkdir -p "$manifest_dir"
+temp="$manifest_dir/.manifest.$$"
+umask 077
+{
+  printf 'version=%s\n' "$tag"
+  printf 'arch=%s\n' "$arch"
+  printf 'binary_sha256=%s\n' "$(hash_file "$binary")"
+  printf 'uninstaller_sha256=%s\n' "$(hash_file "$uninstaller")"
+} > "$temp"
+/usr/sbin/chown root:wheel "$temp"
+/bin/chmod 0600 "$temp"
+/bin/mv -f "$temp" "$manifest"
+/bin/rm -rf "$backup"
+trap - ERR

@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+
+receipt=top.dagenius.source-control.sc
+binary=/usr/local/bin/sc
+uninstaller=/usr/local/libexec/sc/uninstall
+manifest=/var/db/source-control-cli/manifest
+backup=/private/var/tmp/source-control-cli-uninstall
+
+fail() { echo "sc uninstall: $*" >&2; exit 1; }
+hash_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
+exists() { [[ -e "$1" || -L "$1" ]]; }
+
+for path in /usr/local /usr/local/bin /usr/local/libexec /usr/local/libexec/sc /var/db /var/db/source-control-cli; do
+  [[ ! -L "$path" && ( ! -e "$path" || -d "$path" ) ]] || fail "refusing linked or non-directory parent $path"
+done
+
+[[ $EUID -eq 0 ]] || fail "run with sudo as an administrator"
+/usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null 2>&1 || fail "package receipt is not installed"
+[[ -f "$manifest" && ! -L "$manifest" ]] || fail "ownership manifest is missing or unsafe"
+[[ $(/usr/bin/stat -f %u "$manifest") == 0 && $(/usr/bin/stat -f %Lp "$manifest") == 600 ]] || fail "ownership manifest is not root-owned mode 0600"
+saved_binary=$(/usr/bin/awk -F= '$1=="binary_sha256" {print $2}' "$manifest")
+saved_uninstaller=$(/usr/bin/awk -F= '$1=="uninstaller_sha256" {print $2}' "$manifest")
+[[ "$saved_binary" =~ ^[0-9a-f]{64}$ && "$saved_uninstaller" =~ ^[0-9a-f]{64}$ ]] || fail "ownership manifest is malformed"
+[[ -f "$binary" && ! -L "$binary" && $(/usr/bin/stat -f %u "$binary") == 0 && $(/usr/bin/stat -f %Lp "$binary") == 755 && $(hash_file "$binary") == "$saved_binary" ]] || fail "executable changed; leaving all files untouched"
+[[ -f "$uninstaller" && ! -L "$uninstaller" && $(/usr/bin/stat -f %u "$uninstaller") == 0 && $(/usr/bin/stat -f %Lp "$uninstaller") == 755 && $(hash_file "$uninstaller") == "$saved_uninstaller" ]] || fail "uninstall command changed; leaving all files untouched"
+[[ ! -e "$backup" && ! -L "$backup" ]] || fail "stale uninstall backup exists"
+/bin/mkdir -m 0700 "$backup"
+/usr/bin/ditto "$binary" "$backup/sc"
+/usr/bin/ditto "$uninstaller" "$backup/uninstall"
+/usr/bin/ditto "$manifest" "$backup/manifest"
+if ! /bin/rm -f "$binary" "$uninstaller" "$manifest"; then
+  /usr/bin/ditto "$backup/sc" "$binary"
+  /usr/bin/ditto "$backup/uninstall" "$uninstaller"
+  /usr/bin/ditto "$backup/manifest" "$manifest"
+  fail "could not remove owned files; restored the previous installation"
+fi
+if ! /usr/sbin/pkgutil --forget "$receipt" >/dev/null; then
+  /usr/bin/ditto "$backup/sc" "$binary"
+  /usr/bin/ditto "$backup/uninstall" "$uninstaller"
+  /usr/bin/ditto "$backup/manifest" "$manifest"
+  fail "could not forget receipt; restored the previous installation"
+fi
+/bin/rm -rf "$backup"
+echo "Removed the managed sc executable and receipt. Credentials and configuration were retained."

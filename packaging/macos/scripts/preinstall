@@ -1,0 +1,56 @@
+#!/bin/bash
+set -euo pipefail
+
+receipt=top.dagenius.source-control.sc
+binary=/usr/local/bin/sc
+uninstaller=/usr/local/libexec/sc/uninstall
+manifest=/var/db/source-control-cli/manifest
+backup=/private/var/tmp/source-control-cli-upgrade
+expected_arch=@SC_PACKAGE_ARCH@
+
+exists() { [[ -e "$1" || -L "$1" ]]; }
+hash_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
+fail() { echo "source-control-cli package: $*" >&2; exit 1; }
+
+actual_arch=$(/usr/bin/uname -m)
+if [[ "$expected_arch" == amd64 ]]; then expected_machine=x86_64; else expected_machine=arm64; fi
+[[ "$actual_arch" == "$expected_machine" ]] || fail "this $expected_arch package requires a native $expected_machine Mac"
+
+for path in /usr/local /usr/local/bin /usr/local/libexec /usr/local/libexec/sc /var/db /var/db/source-control-cli; do
+  if exists "$path" && { [[ -L "$path" ]] || [[ ! -d "$path" ]]; }; then
+    fail "refusing linked or non-directory parent $path"
+  fi
+done
+
+for path in "$binary" "$uninstaller" "$manifest"; do
+  if exists "$path" && { [[ -L "$path" ]] || [[ ! -f "$path" ]]; }; then
+    fail "refusing unmanaged or linked destination $path"
+  fi
+done
+
+if /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null 2>&1; then
+  [[ -f "$manifest" && ! -L "$manifest" ]] || fail "receipt exists without a regular ownership manifest"
+  [[ $(/usr/bin/stat -f %u "$manifest") == 0 && $(/usr/bin/stat -f %Lp "$manifest") == 600 ]] || fail "ownership manifest is not root-owned mode 0600"
+  saved_version=$(/usr/bin/awk -F= '$1=="version" {print $2}' "$manifest")
+  saved_arch=$(/usr/bin/awk -F= '$1=="arch" {print $2}' "$manifest")
+  saved_binary=$(/usr/bin/awk -F= '$1=="binary_sha256" {print $2}' "$manifest")
+  saved_uninstaller=$(/usr/bin/awk -F= '$1=="uninstaller_sha256" {print $2}' "$manifest")
+  [[ "$saved_version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]?)?$ ]] || fail "ownership manifest is malformed"
+  [[ "$saved_arch" == "$expected_arch" ]] || fail "installed architecture differs; refusing cross-architecture replacement"
+  [[ "$saved_binary" =~ ^[0-9a-f]{64}$ && "$saved_uninstaller" =~ ^[0-9a-f]{64}$ ]] || fail "ownership manifest is malformed"
+  [[ -f "$binary" && ! -L "$binary" && $(/usr/bin/stat -f %u "$binary") == 0 && $(/usr/bin/stat -f %Lp "$binary") == 755 && $(hash_file "$binary") == "$saved_binary" ]] || fail "managed executable changed; leaving it untouched"
+  [[ -f "$uninstaller" && ! -L "$uninstaller" && $(/usr/bin/stat -f %u "$uninstaller") == 0 && $(/usr/bin/stat -f %Lp "$uninstaller") == 755 && $(hash_file "$uninstaller") == "$saved_uninstaller" ]] || fail "managed uninstall command changed; leaving it untouched"
+  [[ ! -e "$backup" && ! -L "$backup" ]] || fail "another package upgrade backup exists"
+  /bin/mkdir -m 0700 "$backup"
+  /usr/bin/ditto "$binary" "$backup/sc"
+  /usr/bin/ditto "$uninstaller" "$backup/uninstall"
+  /usr/bin/ditto "$manifest" "$backup/manifest"
+  echo managed > "$backup/state"
+else
+  for path in "$binary" "$uninstaller" "$manifest"; do
+    exists "$path" && fail "refusing unmanaged destination $path"
+  done
+  [[ ! -e "$backup" && ! -L "$backup" ]] || fail "stale package upgrade backup exists"
+  /bin/mkdir -m 0700 "$backup"
+  echo clean > "$backup/state"
+fi
