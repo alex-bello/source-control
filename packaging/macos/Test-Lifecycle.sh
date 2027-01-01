@@ -151,7 +151,7 @@ sudo /usr/bin/ditto "$manifest" "$RUNNER_TEMP/previous-manifest"
 run_injected_failure managed-upgrade
 cmp -s "$binary" "$RUNNER_TEMP/previous-sc" || { echo "failed upgrade did not restore the executable" >&2; exit 1; }
 cmp -s "$uninstaller" "$RUNNER_TEMP/previous-uninstall" || { echo "failed upgrade did not restore the uninstall command" >&2; exit 1; }
-cmp -s "$manifest" "$RUNNER_TEMP/previous-manifest" || { echo "failed upgrade did not restore the manifest" >&2; exit 1; }
+sudo /usr/bin/cmp -s "$manifest" "$RUNNER_TEMP/previous-manifest" || { echo "failed upgrade did not restore the manifest" >&2; exit 1; }
 [[ ! -e /usr/local/libexec/sc-package-payload/sc && ! -e /usr/local/libexec/sc-package-payload/uninstall ]] || {
   echo "failed upgrade left staged package files behind" >&2
   exit 1
