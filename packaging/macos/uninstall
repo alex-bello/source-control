@@ -6,6 +6,7 @@ binary=/usr/local/bin/sc
 uninstaller=/usr/local/libexec/sc/uninstall
 manifest=/var/db/source-control-cli/manifest
 backup=/private/var/tmp/source-control-cli-uninstall
+payload=/usr/local/libexec/sc-package-payload
 
 fail() { echo "sc uninstall: $*" >&2; exit 1; }
 hash_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
@@ -13,6 +14,9 @@ exists() { [[ -e "$1" || -L "$1" ]]; }
 
 for path in /usr/local /usr/local/bin /usr/local/libexec /usr/local/libexec/sc /var/db /var/db/source-control-cli; do
   [[ ! -L "$path" && ( ! -e "$path" || -d "$path" ) ]] || fail "refusing linked or non-directory parent $path"
+done
+for path in "$payload/sc" "$payload/uninstall"; do
+  exists "$path" && fail "unfinished package payload exists at $path; inspect it before uninstall"
 done
 
 [[ $EUID -eq 0 ]] || fail "run with sudo as an administrator"

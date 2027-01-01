@@ -6,19 +6,53 @@ binary=/usr/local/bin/sc
 uninstaller=/usr/local/libexec/sc/uninstall
 manifest=/var/db/source-control-cli/manifest
 backup=/private/var/tmp/source-control-cli-upgrade
+payload=/usr/local/libexec/sc-package-payload
 expected_arch=@SC_PACKAGE_ARCH@
 
 exists() { [[ -e "$1" || -L "$1" ]]; }
 hash_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
 fail() { echo "source-control-cli package: $*" >&2; exit 1; }
 
+recover_managed_backup() {
+  [[ -e "$backup" || -L "$backup" ]] || return 0
+  [[ -d "$backup" && ! -L "$backup" && $(/usr/bin/stat -f %u "$backup") == 0 && $(/usr/bin/stat -f %Lp "$backup") == 700 ]] || fail "upgrade recovery backup is unsafe; leaving all files untouched"
+  [[ -f "$backup/state" && ! -L "$backup/state" ]] || fail "upgrade recovery backup is incomplete"
+  backup_state=$(/bin/cat "$backup/state")
+  if [[ "$backup_state" == preparing ]]; then
+    /bin/rm -rf "$backup"
+    return 0
+  fi
+  [[ "$backup_state" == managed ]] || fail "incomplete first-install recovery backup requires manual inspection"
+  [[ -f "$backup/sc" && ! -L "$backup/sc" && -f "$backup/uninstall" && ! -L "$backup/uninstall" && -f "$backup/manifest" && ! -L "$backup/manifest" ]] || fail "upgrade recovery backup is incomplete"
+  saved_binary=$(/usr/bin/awk -F= '$1=="binary_sha256" {print $2}' "$backup/manifest")
+  saved_uninstaller=$(/usr/bin/awk -F= '$1=="uninstaller_sha256" {print $2}' "$backup/manifest")
+  [[ $(/usr/bin/stat -f %u "$backup/manifest") == 0 && $(/usr/bin/stat -f %Lp "$backup/manifest") == 600 ]] || fail "upgrade recovery manifest is unsafe"
+  [[ "$saved_binary" =~ ^[0-9a-f]{64}$ && "$saved_uninstaller" =~ ^[0-9a-f]{64}$ ]] || fail "upgrade recovery manifest is malformed"
+  [[ $(hash_file "$backup/sc") == "$saved_binary" && $(hash_file "$backup/uninstall") == "$saved_uninstaller" ]] || fail "upgrade recovery backup hashes do not match"
+  /usr/bin/ditto "$backup/sc" "$binary"
+  /usr/bin/ditto "$backup/uninstall" "$uninstaller"
+  /usr/bin/ditto "$backup/manifest" "$manifest"
+  /usr/sbin/chown root:wheel "$binary" "$uninstaller" "$manifest"
+  /bin/chmod 0755 "$binary" "$uninstaller"
+  /bin/chmod 0600 "$manifest"
+  /bin/rm -rf "$backup"
+}
+
 actual_arch=$(/usr/bin/uname -m)
 if [[ "$expected_arch" == amd64 ]]; then expected_machine=x86_64; else expected_machine=arm64; fi
 [[ "$actual_arch" == "$expected_machine" ]] || fail "this $expected_arch package requires a native $expected_machine Mac"
 
-for path in /usr/local /usr/local/bin /usr/local/libexec /usr/local/libexec/sc /var/db /var/db/source-control-cli; do
+for path in /usr/local /usr/local/bin /usr/local/libexec /usr/local/libexec/sc /usr/local/libexec/sc-package-payload /var/db /var/db/source-control-cli; do
   if exists "$path" && { [[ -L "$path" ]] || [[ ! -d "$path" ]]; }; then
     fail "refusing linked or non-directory parent $path"
+  fi
+done
+
+recover_managed_backup
+
+for path in "$payload/sc" "$payload/uninstall"; do
+  if exists "$path" && { [[ -L "$path" ]] || [[ ! -f "$path" ]] || [[ $(/usr/bin/stat -f %u "$path") != 0 ]]; }; then
+    fail "refusing unsafe staged package file $path"
   fi
 done
 
@@ -40,17 +74,8 @@ if /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null 2>&1; then
   [[ "$saved_binary" =~ ^[0-9a-f]{64}$ && "$saved_uninstaller" =~ ^[0-9a-f]{64}$ ]] || fail "ownership manifest is malformed"
   [[ -f "$binary" && ! -L "$binary" && $(/usr/bin/stat -f %u "$binary") == 0 && $(/usr/bin/stat -f %Lp "$binary") == 755 && $(hash_file "$binary") == "$saved_binary" ]] || fail "managed executable changed; leaving it untouched"
   [[ -f "$uninstaller" && ! -L "$uninstaller" && $(/usr/bin/stat -f %u "$uninstaller") == 0 && $(/usr/bin/stat -f %Lp "$uninstaller") == 755 && $(hash_file "$uninstaller") == "$saved_uninstaller" ]] || fail "managed uninstall command changed; leaving it untouched"
-  [[ ! -e "$backup" && ! -L "$backup" ]] || fail "another package upgrade backup exists"
-  /bin/mkdir -m 0700 "$backup"
-  /usr/bin/ditto "$binary" "$backup/sc"
-  /usr/bin/ditto "$uninstaller" "$backup/uninstall"
-  /usr/bin/ditto "$manifest" "$backup/manifest"
-  echo managed > "$backup/state"
 else
   for path in "$binary" "$uninstaller" "$manifest"; do
     exists "$path" && fail "refusing unmanaged destination $path"
   done
-  [[ ! -e "$backup" && ! -L "$backup" ]] || fail "stale package upgrade backup exists"
-  /bin/mkdir -m 0700 "$backup"
-  echo clean > "$backup/state"
 fi

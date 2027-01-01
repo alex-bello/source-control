@@ -53,17 +53,22 @@ else
 fi
 
 root=$(cd "$(dirname "$0")" && pwd)
+test_fail_after_binary=${SC_PACKAGE_TEST_FAIL_AFTER_BINARY:-0}
+if [[ "$test_fail_after_binary" != 0 && "$test_fail_after_binary" != 1 ]]; then
+  echo "SC_PACKAGE_TEST_FAIL_AFTER_BINARY must be 0 or 1" >&2
+  exit 1
+fi
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 if [[ -e "$output" || -L "$output" ]]; then
   echo "refusing to replace existing package output $output" >&2
   exit 1
 fi
-mkdir -p "$stage/root/usr/local/bin" "$stage/root/usr/local/libexec/sc"
+mkdir -p "$stage/root/usr/local/libexec/sc-package-payload"
 mkdir -p "$stage/scripts"
-install -m 0755 "$binary" "$stage/root/usr/local/bin/sc"
-install -m 0755 "$root/uninstall" "$stage/root/usr/local/libexec/sc/uninstall"
-sed -e "s|@SC_PACKAGE_TAG@|$tag|g" -e "s|@SC_PACKAGE_ARCH@|$arch|g" "$root/scripts/postinstall" > "$stage/scripts/postinstall"
+install -m 0755 "$binary" "$stage/root/usr/local/libexec/sc-package-payload/sc"
+install -m 0755 "$root/uninstall" "$stage/root/usr/local/libexec/sc-package-payload/uninstall"
+sed -e "s|@SC_PACKAGE_TAG@|$tag|g" -e "s|@SC_PACKAGE_ARCH@|$arch|g" -e "s|@SC_PACKAGE_TEST_FAIL_AFTER_BINARY@|$test_fail_after_binary|g" "$root/scripts/postinstall" > "$stage/scripts/postinstall"
 sed -e "s|@SC_PACKAGE_ARCH@|$arch|g" "$root/scripts/preinstall" > "$stage/scripts/preinstall"
 chmod 0755 "$stage/scripts/preinstall"
 chmod 0755 "$stage/scripts/postinstall"

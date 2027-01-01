@@ -2,14 +2,15 @@
 # Exercise real PKG install, upgrade, conflict and removal on a disposable Mac.
 set -euo pipefail
 
-if [[ $# -ne 4 ]]; then
-  echo "usage: Test-Lifecycle.sh CURRENT.pkg PREVIOUS.pkg EXPECTED_BINARY TAG" >&2
+if [[ $# -ne 5 ]]; then
+  echo "usage: Test-Lifecycle.sh CURRENT.pkg PREVIOUS.pkg FAILING.pkg EXPECTED_BINARY TAG" >&2
   exit 2
 fi
 current=$1
 previous=$2
-expected_binary=$3
-tag=$4
+failing=$3
+expected_binary=$4
+tag=$5
 binary=/usr/local/bin/sc
 uninstaller=/usr/local/libexec/sc/uninstall
 manifest=/var/db/source-control-cli/manifest
@@ -20,7 +21,7 @@ receipt=top.dagenius.source-control.sc
   exit 1
 }
 [[ $(id -u) -ne 0 ]] || { echo "run this script as the standard runner user" >&2; exit 1; }
-[[ -f "$current" && ! -L "$current" && -f "$previous" && ! -L "$previous" && -f "$expected_binary" && ! -L "$expected_binary" ]] || {
+[[ -f "$current" && ! -L "$current" && -f "$previous" && ! -L "$previous" && -f "$failing" && ! -L "$failing" && -f "$expected_binary" && ! -L "$expected_binary" ]] || {
   echo "packages and expected binary must be regular files" >&2
   exit 1
 }
@@ -66,6 +67,16 @@ sudo /bin/rm -f "$binary"
 # Install an older package, verify it, then upgrade to the requested package.
 sudo -n /usr/sbin/installer -pkg "$previous" -target /
 [[ -x "$binary" && -x "$uninstaller" && -f "$manifest" ]] || { echo "clean install omitted managed files" >&2; exit 1; }
+assert_ownership() {
+  local path=$1 owner_mode=$2
+  [[ $(/usr/bin/stat -f '%u:%g:%Lp' "$path") == "$owner_mode" ]] || {
+    echo "unexpected owner or mode for $path: $(/usr/bin/stat -f '%u:%g:%Lp' "$path")" >&2
+    exit 1
+  }
+}
+assert_ownership "$binary" 0:0:755
+assert_ownership "$uninstaller" 0:0:755
+assert_ownership "$manifest" 0:0:600
 sudo /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null
 old_version=$(/usr/bin/awk -F= '$1=="version" {print $2}' "$manifest")
 [[ "$old_version" == v0.0.0-rc.1 ]] || { echo "unexpected previous fixture version" >&2; exit 1; }
@@ -77,22 +88,52 @@ sudo -n /usr/sbin/installer -pkg "$current" -target /
 [[ -x "$binary" && -x "$uninstaller" && -f "$manifest" ]] || { echo "upgrade omitted managed files" >&2; exit 1; }
 [[ $(/usr/bin/awk -F= '$1=="version" {print $2}' "$manifest") == "$tag" ]] || { echo "upgrade recorded the wrong version" >&2; exit 1; }
 [[ $(/usr/bin/awk -F= '$1=="arch" {print $2}' "$manifest") == "$arch" ]] || { echo "upgrade recorded the wrong architecture" >&2; exit 1; }
+assert_ownership "$binary" 0:0:755
+assert_ownership "$uninstaller" 0:0:755
+assert_ownership "$manifest" 0:0:600
 cmp -s "$binary" "$expected_binary" || { echo "PKG payload differs from the validated standalone binary" >&2; exit 1; }
 version=$(/usr/bin/env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" sc --version)
 [[ "$version" == "sc version $tag" ]] || { echo "installed CLI reported '$version'" >&2; exit 1; }
 
+# Force a postinstall failure after the new executable is staged into place.
+# The transaction must restore every file and keep the previous receipt usable.
+sudo /usr/bin/ditto "$binary" "$RUNNER_TEMP/previous-sc"
+sudo /usr/bin/ditto "$uninstaller" "$RUNNER_TEMP/previous-uninstall"
+sudo /usr/bin/ditto "$manifest" "$RUNNER_TEMP/previous-manifest"
+if installer_output=$(sudo -n /usr/sbin/installer -pkg "$failing" -target / 2>&1); then
+  echo "fault-injected upgrade unexpectedly succeeded" >&2
+  exit 1
+fi
+printf '%s\n' "$installer_output" > "$RUNNER_TEMP/failing-upgrade.log"
+if ! /usr/bin/grep -Fq 'injected lifecycle failure after executable replacement' "$RUNNER_TEMP/failing-upgrade.log"; then
+  echo "failure package did not reach its injected postinstall failure" >&2
+  /bin/cat "$RUNNER_TEMP/failing-upgrade.log" >&2
+  exit 1
+fi
+cmp -s "$binary" "$RUNNER_TEMP/previous-sc" || { echo "failed upgrade did not restore the executable" >&2; exit 1; }
+cmp -s "$uninstaller" "$RUNNER_TEMP/previous-uninstall" || { echo "failed upgrade did not restore the uninstall command" >&2; exit 1; }
+cmp -s "$manifest" "$RUNNER_TEMP/previous-manifest" || { echo "failed upgrade did not restore the manifest" >&2; exit 1; }
+[[ ! -e /usr/local/libexec/sc-package-payload/sc && ! -e /usr/local/libexec/sc-package-payload/uninstall ]] || {
+  echo "failed upgrade left staged package files behind" >&2
+  exit 1
+}
+sudo /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null
+old_after_failure=$(/usr/bin/env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" sc --version)
+[[ "$old_after_failure" == "sc version $tag" ]] || { echo "failed upgrade left '$old_after_failure'" >&2; exit 1; }
+assert_ownership "$binary" 0:0:755
+assert_ownership "$uninstaller" 0:0:755
+assert_ownership "$manifest" 0:0:600
+
 # A modified owned file must block replacement and removal without deletion.
-sudo /usr/bin/ditto "$binary" "$RUNNER_TEMP/current-sc"
 printf '\nmodified\n' | sudo tee -a "$binary" >/dev/null
 if sudo -n /usr/sbin/installer -pkg "$current" -target /; then
   echo "upgrade unexpectedly replaced a modified managed executable" >&2
   exit 1
 fi
 [[ $(sudo /usr/bin/tail -n 1 "$binary") == modified ]] || { echo "failed upgrade changed the executable" >&2; exit 1; }
-sudo /usr/sbin/chown root:wheel "$RUNNER_TEMP/current-sc"
-sudo /bin/chmod 0755 "$RUNNER_TEMP/current-sc"
-sudo /usr/bin/ditto "$RUNNER_TEMP/current-sc" "$binary"
-/bin/rm -f "$RUNNER_TEMP/current-sc"
+sudo /usr/bin/ditto "$RUNNER_TEMP/previous-sc" "$binary"
+sudo /usr/sbin/chown root:wheel "$binary"
+sudo /bin/chmod 0755 "$binary"
 
 sudo -n "$uninstaller"
 [[ ! -e "$binary" && ! -L "$binary" && ! -e "$uninstaller" && ! -L "$uninstaller" && ! -e "$manifest" && ! -L "$manifest" ]] || {
@@ -105,4 +146,4 @@ if sudo /usr/sbin/pkgutil --pkg-info "$receipt" >/dev/null 2>&1; then
 fi
 [[ -f "$sentinel" && $(/bin/cat "$sentinel") == 'unrelated system file' ]] || { echo "uninstall changed an unrelated file" >&2; exit 1; }
 [[ -f "$user_sentinel" && $(/bin/cat "$user_sentinel") == 'retain this data' ]] || { echo "uninstall changed user data" >&2; exit 1; }
-printf '%s native PKG lifecycle passed: clean install, conflict, upgrade, recovery guard and uninstall.\n' "$arch" >> "$GITHUB_STEP_SUMMARY"
+printf '%s native PKG lifecycle passed: clean install, conflict, upgrade, injected rollback, ownership, permissions and uninstall.\n' "$arch" >> "$GITHUB_STEP_SUMMARY"
