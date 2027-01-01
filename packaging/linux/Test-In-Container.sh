@@ -84,10 +84,13 @@ cp -p "$binary" /tmp/source-control-cli-previous-sc
 cp -p "$manifest" /tmp/source-control-cli-previous-manifest
 rm -f "$binary"
 printf 'modified manifest\n' > "$manifest"
+modified_manifest_sha=$(sha256sum -- "$manifest")
+modified_manifest_stat=$(stat -c '%u:%g:%a:%y' "$manifest")
 if remove_package; then echo "$format removal deleted a modified manifest" >&2; exit 1; fi
-[ "$(cat "$manifest")" = 'modified manifest' ] || { echo "$format removal changed the modified manifest" >&2; exit 1; }
-install -m 0755 /tmp/source-control-cli-previous-sc "$binary"
-install -m 0644 /tmp/source-control-cli-previous-manifest "$manifest"
+[ "$(sha256sum -- "$manifest")" = "$modified_manifest_sha" ] || { echo "$format removal changed the modified manifest contents" >&2; exit 1; }
+[ "$(stat -c '%u:%g:%a:%y' "$manifest")" = "$modified_manifest_stat" ] || { echo "$format removal changed the modified manifest metadata" >&2; exit 1; }
+cp -p /tmp/source-control-cli-previous-sc "$binary"
+cp -p /tmp/source-control-cli-previous-manifest "$manifest"
 rm -f /tmp/source-control-cli-previous-sc /tmp/source-control-cli-previous-manifest
 
 if [ "$format" = deb ]; then
