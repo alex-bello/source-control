@@ -145,4 +145,6 @@ fi
 
 mkdir -p "$(dirname "$output")"
 nfpm package --config "$config" --packager "$format" --target "$output"
-sha256sum -- "$output" > "$output.sha256"
+output_dir=$(dirname "$output")
+output_name=$(basename "$output")
+(cd "$output_dir" && sha256sum -- "$output_name" > "$output_name.sha256")
