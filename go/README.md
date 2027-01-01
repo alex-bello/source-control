@@ -64,6 +64,38 @@ $cli = "$env:LOCALAPPDATA\Programs\sc\sc.exe"
 & $cli --version
 ```
 
+### macOS package
+
+The PKG assets are built and lifecycle-tested in CI but are not in public
+releases yet. Until activation, install the standalone macOS binary described
+above. When a package is available, download the matching
+`sc-<tag>-darwin-amd64.pkg` or `sc-<tag>-darwin-arm64.pkg` and adjacent
+`.sha256` file from a trusted GitHub Release. Check the release run and commit,
+then verify the package before opening it:
+
+```sh
+shasum -a 256 -c sc-<tag>-darwin-<arch>.pkg.sha256
+```
+
+The package installs `/usr/local/bin/sc` and the documented removal command at
+`/usr/local/libexec/sc/uninstall`. It is unsigned and not notarized, so macOS
+may warn before allowing the installer to open. In a fresh terminal, run
+`sc --help` and `sc --version` to check the installed CLI. A newer package of
+the same architecture upgrades the managed installation. Before removal, you
+can optionally run `sc auth logout --provider github` as the owning user (and
+repeat it for each configured Forgejo host) to remove credentials stored by
+`sc`; environment tokens and shared credentials are not changed. Then remove
+the package with:
+
+```sh
+sudo /usr/local/libexec/sc/uninstall
+```
+
+Removal requires the matching package receipt and ownership manifest. It
+removes only the managed executable, uninstall command and receipt. It retains
+credentials and configuration by default, and refuses to remove files whose
+contents no longer match the package manifest.
+
 For optional credential cleanup before uninstalling, run `& $cli auth logout
 --provider github` as the owning user. For another host, include its login URL,
 for example `& $cli auth logout --provider forgejo --host

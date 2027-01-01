@@ -1,0 +1,142 @@
+#!/bin/bash
+set -euo pipefail
+
+binary=/usr/local/bin/sc
+uninstaller=/usr/local/libexec/sc/uninstall
+manifest_dir=/var/db/source-control-cli
+manifest=$manifest_dir/manifest
+backup=/private/var/tmp/source-control-cli-upgrade
+payload=/usr/local/libexec/sc-package-payload
+staged_binary=$payload/sc
+staged_uninstaller=$payload/uninstall
+tag=@SC_PACKAGE_TAG@
+arch=@SC_PACKAGE_ARCH@
+test_fail_after_binary=@SC_PACKAGE_TEST_FAIL_AFTER_BINARY@
+debug_log=@SC_PACKAGE_DEBUG_LOG@
+identifier=top.dagenius.source-control.sc
+
+if [[ -n "$debug_log" ]]; then
+  exec 2>>"$debug_log"
+  PS4='+ postinstall line ${LINENO}: '
+  set -x
+fi
+
+log_error() {
+  /usr/bin/logger -p install.err -t source-control-cli-postinstall "$*" || true
+  if [[ -n "$debug_log" ]]; then /usr/bin/printf 'postinstall: %s\n' "$*" >> "$debug_log" || true; fi
+}
+fail() {
+  log_error "$*"
+  echo "source-control-cli package: $*" >&2
+  if ! restore; then
+    echo "source-control-cli package: recovery backup retained at $backup" >&2
+  fi
+  exit 1
+}
+hash_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
+
+restore() {
+  local state result=0
+  [[ -f "$backup/state" && ! -L "$backup/state" ]] || return 0
+  trap - ERR
+  set +e
+  state=$(/bin/cat "$backup/state")
+  if [[ "$state" == preparing ]]; then
+    /bin/rm -f "$staged_binary" "$staged_uninstaller" || result=1
+    if [[ "$result" != 0 ]]; then
+      set -e
+      return "$result"
+    fi
+    /bin/rm -rf "$backup"
+    result=$?
+    set -e
+    return "$result"
+  fi
+  if [[ "$state" == managed ]]; then
+    /usr/bin/ditto "$backup/sc" "$binary" || result=1
+    /usr/bin/ditto "$backup/uninstall" "$uninstaller" || result=1
+    /usr/bin/ditto "$backup/manifest" "$manifest" || result=1
+    /usr/sbin/chown root:wheel "$binary" "$uninstaller" "$manifest" || result=1
+    /bin/chmod 0755 "$binary" "$uninstaller" || result=1
+    /bin/chmod 0600 "$manifest" || result=1
+  elif [[ "$state" == clean ]]; then
+    /bin/rm -f "$binary" "$uninstaller" "$manifest" || result=1
+  else
+    result=1
+  fi
+  if [[ "$result" == 0 ]]; then
+    /bin/rm -f "$staged_binary" "$staged_uninstaller" || result=1
+  fi
+  if [[ "$result" == 0 ]]; then
+    /bin/rm -rf "$backup" || result=1
+  fi
+  set -e
+  return "$result"
+}
+trap 'status=$?; detail="command failed at line ${LINENO}: ${BASH_COMMAND} (status ${status})"; log_error "$detail"; echo "source-control-cli postinstall: $detail" >&2; restore || echo "source-control-cli package: recovery backup retained at $backup" >&2; exit "$status"' ERR
+
+[[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]?)?$ ]] || fail "release tag is missing or invalid"
+[[ "$arch" == amd64 || "$arch" == arm64 ]] || fail "package architecture is missing or invalid"
+[[ "$test_fail_after_binary" == 0 || "$test_fail_after_binary" == 1 ]] || fail "test failure flag is invalid"
+[[ -f "$staged_binary" && ! -L "$staged_binary" && -x "$staged_binary" ]] || fail "staged executable is missing or unsafe"
+[[ -f "$staged_uninstaller" && ! -L "$staged_uninstaller" && -x "$staged_uninstaller" ]] || fail "staged uninstall command is missing or unsafe"
+expected_arch=x86_64
+[[ "$arch" == arm64 ]] && expected_arch=arm64
+[[ $(/usr/bin/lipo -archs "$staged_binary") == "$expected_arch" ]] || fail "staged executable architecture does not match the package"
+
+/bin/mkdir -p /usr/local/bin /usr/local/libexec/sc "$manifest_dir"
+[[ ! -e "$backup" && ! -L "$backup" ]] || fail "upgrade recovery backup already exists"
+if /usr/sbin/pkgutil --pkg-info "$identifier" >/dev/null 2>&1; then
+  [[ -f "$manifest" && ! -L "$manifest" ]] || fail "receipt exists without a regular ownership manifest"
+  [[ $(/usr/bin/stat -f %u "$manifest") == 0 && $(/usr/bin/stat -f %Lp "$manifest") == 600 ]] || fail "ownership manifest is not root-owned mode 0600"
+  saved_arch=$(/usr/bin/awk -F= '$1=="arch" {print $2}' "$manifest")
+  saved_binary=$(/usr/bin/awk -F= '$1=="binary_sha256" {print $2}' "$manifest")
+  saved_uninstaller=$(/usr/bin/awk -F= '$1=="uninstaller_sha256" {print $2}' "$manifest")
+  [[ "$saved_arch" == "$arch" ]] || fail "installed architecture differs; refusing cross-architecture replacement"
+  [[ "$saved_binary" =~ ^[0-9a-f]{64}$ && "$saved_uninstaller" =~ ^[0-9a-f]{64}$ ]] || fail "ownership manifest is malformed"
+  [[ -f "$binary" && ! -L "$binary" && $(/usr/bin/stat -f %u "$binary") == 0 && $(/usr/bin/stat -f %Lp "$binary") == 755 && $(hash_file "$binary") == "$saved_binary" ]] || fail "managed executable changed; leaving it untouched"
+  [[ -f "$uninstaller" && ! -L "$uninstaller" && $(/usr/bin/stat -f %u "$uninstaller") == 0 && $(/usr/bin/stat -f %Lp "$uninstaller") == 755 && $(hash_file "$uninstaller") == "$saved_uninstaller" ]] || fail "managed uninstall command changed; leaving it untouched"
+  /bin/mkdir -m 0700 "$backup"
+  echo preparing > "$backup/state"
+  /usr/bin/ditto "$binary" "$backup/sc"
+  /usr/bin/ditto "$uninstaller" "$backup/uninstall"
+  /usr/bin/ditto "$manifest" "$backup/manifest"
+  echo managed > "$backup/state"
+else
+  for path in "$binary" "$uninstaller" "$manifest"; do
+    [[ ! -e "$path" && ! -L "$path" ]] || fail "refusing unmanaged destination $path"
+  done
+  /bin/mkdir -m 0700 "$backup"
+  echo clean > "$backup/state"
+fi
+/usr/sbin/chown root:wheel "$backup/state"
+/bin/chmod 0600 "$backup/state"
+
+binary_temp=$(/usr/bin/mktemp /usr/local/bin/.sc.pkg.XXXXXX)
+uninstaller_temp=$(/usr/bin/mktemp /usr/local/libexec/sc/.uninstall.pkg.XXXXXX)
+/usr/bin/ditto "$staged_binary" "$binary_temp"
+/usr/sbin/chown root:wheel "$binary_temp"
+/bin/chmod 0755 "$binary_temp"
+/bin/mv -f "$binary_temp" "$binary"
+if [[ "$test_fail_after_binary" == 1 ]]; then
+  fail "injected lifecycle failure after executable replacement"
+fi
+/usr/bin/ditto "$staged_uninstaller" "$uninstaller_temp"
+/usr/sbin/chown root:wheel "$uninstaller_temp"
+/bin/chmod 0755 "$uninstaller_temp"
+/bin/mv -f "$uninstaller_temp" "$uninstaller"
+
+manifest_temp=$(/usr/bin/mktemp "$manifest_dir/.manifest.XXXXXX")
+umask 077
+{
+  printf 'version=%s\n' "$tag"
+  printf 'arch=%s\n' "$arch"
+  printf 'binary_sha256=%s\n' "$(hash_file "$binary")"
+  printf 'uninstaller_sha256=%s\n' "$(hash_file "$uninstaller")"
+} > "$manifest_temp"
+/usr/sbin/chown root:wheel "$manifest_temp"
+/bin/chmod 0600 "$manifest_temp"
+/bin/mv -f "$manifest_temp" "$manifest"
+/bin/rm -f "$staged_binary" "$staged_uninstaller"
+/bin/rm -rf "$backup"
+trap - ERR
