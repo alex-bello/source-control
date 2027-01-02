@@ -24,6 +24,7 @@ import json, os, pathlib, shutil, sys
 state_path = pathlib.Path(os.environ['GH_TEST_STATE'])
 remote_dir = pathlib.Path(os.environ['GH_TEST_ASSETS'])
 state = json.loads(state_path.read_text()) if state_path.exists() else {'release': None, 'fail_once': False}
+state.setdefault('tag_queries', 0)
 args = sys.argv[1:]
 
 def save():
@@ -35,7 +36,12 @@ if args[0] == 'api':
     else:
         endpoint = next((x for x in args[1:] if x.startswith('repos/') or x.startswith('asset://')), '')
     if endpoint.endswith('/git/ref/tags/' + os.environ['VERSION']):
-        print(json.dumps({'type': 'commit', 'sha': os.environ['COMMIT']}))
+        state['tag_queries'] += 1
+        save()
+        commit = os.environ['COMMIT']
+        if state.get('move_tag_on_second_lookup') and state['tag_queries'] > 1:
+            commit = 'ffffffffffffffffffffffffffffffffffffffff'
+        print(json.dumps({'type': 'commit', 'sha': commit}))
     elif endpoint.endswith('/releases/generate-notes'):
         print(json.dumps({'body': 'Generated notes'}))
     elif endpoint.endswith('/releases/tags/' + os.environ['VERSION']):
@@ -141,10 +147,27 @@ assert 'WARNING: Windows and macOS packages are unsigned.' in r['body']
 assert 'source-control-release-run: example/source-control v0.0.0-rc.10 0123456789abcdef0123456789abcdef01234567' in r['body']
 PY
 
+# A tag movement after uploads blocks the draft-to-public transition.
+python3 - "$GH_TEST_STATE" <<'PY'
+import json,sys
+open(sys.argv[1],'w').write(json.dumps({'release':None,'fail_once':False,'move_tag_on_second_lookup':True}))
+PY
+if run_publisher; then
+  echo 'expected moved tag to block promotion' >&2
+  exit 1
+fi
+python3 - "$GH_TEST_STATE" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))['release']
+assert r['draft'] is True
+assert len(r['assets']) == 24
+assert json.load(open(sys.argv[1]))['tag_queries'] == 2
+PY
+
 # Identical public releases succeed even when they predate the run marker.
 python3 - "$GH_TEST_STATE" <<'PY'
 import json,sys
-p=sys.argv[1]; s=json.load(open(p)); s['release']['body']='Generated notes'; open(p,'w').write(json.dumps(s))
+p=sys.argv[1]; s=json.load(open(p)); s['release']['draft']=False; s['release']['body']='Generated notes'; s['move_tag_on_second_lookup']=False; s['tag_queries']=0; open(p,'w').write(json.dumps(s))
 PY
 run_publisher
 

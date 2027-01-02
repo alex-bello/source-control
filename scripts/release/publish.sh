@@ -106,13 +106,18 @@ if [[ "${actual[*]}" != "${expected[*]}" ]]; then
   exit 1
 fi
 
-# Follow annotated tags and bind every upload to the tested commit.
-revision=$("$GH_BIN" api "$API/git/ref/tags/$VERSION" --jq '.object')
-while [[ $(jq -r '.type' <<< "$revision") == tag ]]; do
-  sha=$(jq -r '.sha' <<< "$revision")
-  revision=$("$GH_BIN" api "$API/git/tags/$sha" --jq '.object')
-done
-jq -e --arg commit "$COMMIT" '.type == "commit" and .sha == $commit' <<< "$revision" >/dev/null
+verify_tag_commit() {
+  local revision sha
+  revision=$("$GH_BIN" api "$API/git/ref/tags/$VERSION" --jq '.object')
+  while [[ $(jq -r '.type' <<< "$revision") == tag ]]; do
+    sha=$(jq -r '.sha' <<< "$revision")
+    revision=$("$GH_BIN" api "$API/git/tags/$sha" --jq '.object')
+  done
+  jq -e --arg commit "$COMMIT" '.type == "commit" and .sha == $commit' <<< "$revision" >/dev/null
+}
+
+# Bind the initial stage to the tested commit.
+verify_tag_commit
 
 get_release() {
   local err="$RUNNER_TEMP/sc-release-view.err"
@@ -210,6 +215,8 @@ if [[ "${present[*]}" != "${expected[*]}" ]]; then
 fi
 
 if [[ "$is_draft" == true ]]; then
+  # Recheck immediately before the irreversible draft-to-public transition.
+  verify_tag_commit
   "$GH_BIN" api "$API/releases/$release_id" -X PATCH -F draft=false >/dev/null
 fi
 get_release
