@@ -123,6 +123,16 @@ for gate in macos-lifecycle linux-lifecycle windows-lifecycle; do
     exit 1
   fi
 done
+windows_lifecycle=$(awk '/^  windows-lifecycle:/{inside=1} inside && /^  publish:/{exit} inside{print}' .github/workflows/release.yml)
+publisher=$(awk '/^  publish:/{inside=1} inside{print}' .github/workflows/release.yml)
+if [[ "$windows_lifecycle" != *'needs.windows-installer.outputs.fixture_artifact'* || "$windows_lifecycle" != *'path: setup/fixture'* ]]; then
+  echo "Windows lifecycle is missing its older setup fixture artifact" >&2
+  exit 1
+fi
+if [[ "$publisher" != *'needs.windows-installer.outputs.artifact'* || "$publisher" == *'fixture_artifact'* || "$publisher" == *'fixture/'* ]]; then
+  echo "publisher must receive only the current Windows setup artifact" >&2
+  exit 1
+fi
 
 run_publisher() { bash scripts/release/publish.sh; }
 

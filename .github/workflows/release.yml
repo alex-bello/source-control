@@ -390,6 +390,7 @@ jobs:
     runs-on: windows-latest
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
+      fixture_artifact: ${{ steps.upload-fixture.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -418,6 +419,13 @@ jobs:
           path: setup/${{ needs.plan.outputs.setup_name }}*
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        id: upload-fixture
+        with:
+          name: rehearsal-windows-upgrade-fixture
+          path: setup/fixture/*.exe
+          if-no-files-found: error
+          retention-days: 7
 
   windows-lifecycle:
     needs: [plan, validate, windows-installer]
@@ -436,6 +444,11 @@ jobs:
           artifact-ids: ${{ needs.windows-installer.outputs.artifact }}
           merge-multiple: true
           path: setup
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows-installer.outputs.fixture_artifact }}
+          merge-multiple: true
+          path: setup/fixture
       - name: Test per-user installation and recovery on a clean runner
         shell: pwsh
         env:
