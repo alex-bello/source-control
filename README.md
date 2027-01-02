@@ -12,21 +12,12 @@ then place it on your `PATH`. Release assets are named
 `sc-<os>-<arch>` (`.exe` on Windows). See [go/README.md](go/README.md) for
 installation and authentication details.
 
-Windows x64 releases include a per-user setup EXE and the standalone binary.
-See [go/README.md](go/README.md#windows-setup-exe) for installation details.
-
-macOS PKG creation and native lifecycle tests run in CI; the package assets are
-not enabled for public releases yet. When enabled, each architecture will have
-an unsigned, unnotarized PKG beside its standalone binary. See
-[go/README.md](go/README.md#macos-package) for checksum, install, upgrade and
-removal instructions. Until activation, use the standalone macOS binary.
-
-Linux DEB and RPM packages are built and lifecycle-tested in CI; they are not
-enabled for public releases yet. When enabled, Debian-family packages will
-support amd64 and arm64, as will RPM-family packages. See
-[go/README.md](go/README.md#linux-packages) for checksum, install, upgrade,
-recovery and removal instructions. Until activation, use the standalone Linux
-binary.
+Versioned GitHub Releases include five standalone binaries, one per-user
+Windows setup EXE, two macOS PKGs, and four Linux DEB/RPM packages. Every
+binary and installer has an adjacent SHA-256 file. The Windows and macOS
+installers are unsigned; macOS packages are not notarized. See
+[go/README.md](go/README.md) for platform-specific verification, install,
+upgrade, and removal instructions.
 
 ## Build from source
 
