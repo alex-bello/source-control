@@ -10,11 +10,12 @@ Release builds target macOS amd64/arm64, Linux amd64/arm64, and Windows amd64.
 Each binary is self-contained and does not require Node, npm, Go, `gh`, or
 `tea` at runtime. Git remains required for Git-native operations. Release
 artifacts are named `sc-<os>-<arch>` with `.exe` on Windows and include a
-SHA-256 checksum file. GitHub Actions publishes versioned releases only for
-`v*` tags using `.github/workflows/release.yml`; the tag value is embedded as
+SHA-256 checksum file. GitHub Actions publishes versioned releases for `v*`
+tags using `.github/workflows/release.yml`; each release contains the five
+standalone binaries, the Windows setup EXE, two macOS PKGs, four Linux DEB/RPM
+packages, and an adjacent checksum for each file. The tag value is embedded as
 the CLI version and release titles keep the `sc vX.Y.Z` style. The separate
-Windows smoke workflow runs CI checks and does not publish artifacts or
-releases.
+Windows smoke workflow runs CI checks and does not publish release assets.
 
 Download the artifact matching your operating system and architecture, verify
 its checksum with `sha256sum -c <binary>.sha256` (on Windows use
@@ -66,9 +67,7 @@ $cli = "$env:LOCALAPPDATA\Programs\sc\sc.exe"
 
 ### macOS package
 
-The PKG assets are built and lifecycle-tested in CI but are not in public
-releases yet. Until activation, install the standalone macOS binary described
-above. When a package is available, download the matching
+For a versioned release, download the matching
 `sc-<tag>-darwin-amd64.pkg` or `sc-<tag>-darwin-arm64.pkg` and adjacent
 `.sha256` file from a trusted GitHub Release. Check the release run and commit,
 then verify the package before opening it:
@@ -103,16 +102,11 @@ https://git.example.org`.
 
 ### Linux packages
 
-DEB and RPM package creation and native lifecycle checks run in CI, but package
-assets are not enabled for public releases yet. Until activation, use the
-standalone Linux binary described above. The planned package name is
-`source-control-cli`; DEB and RPM packages are built for amd64 and arm64. Each
-package will have an adjacent `.sha256` file.
-
-When packages are available, download the matching
+For a versioned release, download the matching
 `sc-<tag>-linux-amd64.deb`, `sc-<tag>-linux-arm64.deb`,
 `sc-<tag>-linux-amd64.rpm`, or `sc-<tag>-linux-arm64.rpm` file and its checksum
-from a trusted GitHub Release. Verify the checksum before installation:
+from a trusted GitHub Release. Each package has an adjacent `.sha256` file.
+Verify the checksum before installation:
 
 ```sh
 sha256sum -c sc-<tag>-linux-<arch>.deb.sha256
